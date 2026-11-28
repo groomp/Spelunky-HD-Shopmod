@@ -229,21 +229,23 @@ class App:
                 if self._game_present:
                     self._missing_game_ticks += 1
                     if self._missing_game_ticks >= MISSING_GAME_TICKS_TO_QUIT:
-                        # Request ("add the watcher/self injector imma
-                        # gonna restart a few times") - stay alive and
-                        # keep polling instead of quitting when Spelunky
-                        # closes, so the next launch gets auto-reinjected
-                        # (via the pid != self.last_pid branch below)
-                        # without shop_forcer.py needing to be relaunched
-                        # by hand every time. Was: self._request_quit();
-                        # return - the two processes' lifetimes used to
-                        # be linked both ways (see __init__'s comment);
-                        # this side of that link is intentionally dropped
-                        # now. shutdown()'s own "closing Shopmod kills the
-                        # game" direction is untouched.
+                        # Spelunky closed or crashed on its own - close
+                        # Shopmod too instead of idling with nothing to
+                        # attach to. (Was briefly changed mid-session, at
+                        # request, to stay alive and keep polling instead
+                        # - useful for repeatedly restarting Spelunky
+                        # during testing without relaunching shop_forcer
+                        # by hand each time - but that was never meant to
+                        # replace this real feature for the shipped tool;
+                        # reverted back to the original two-way-linked
+                        # lifetime per "why isnt the exe closing when
+                        # spelunky closes. this was a feature we already
+                        # had implemented".)
                         self._game_present = False
                         self.pm = None
                         self.last_pid = None
+                        self._request_quit()
+                        return
                 else:
                     self.pm = None
                     self.last_pid = None
