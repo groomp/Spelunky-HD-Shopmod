@@ -27,6 +27,7 @@ itself acts as an on/off toggle (see main()).
 """
 
 import ctypes
+import json
 import os
 import sys
 import threading
@@ -41,6 +42,20 @@ import tray_icon
 OVERLAY_DLL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "overlay", "shopmod_overlay.dll")
 ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 ICON_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.ico")
+# Request: "itll come packaged in a single exe for github right" - yes
+# (see Shopmod.spec: exclude_binaries=False, a onefile build), which
+# matters here specifically. ASSETS_DIR/OVERLAY_DLL_PATH/ICON_PATH above
+# are fine being __file__-relative even when frozen, since PyInstaller's
+# onefile mode re-extracts those bundled, READ-ONLY resources fresh into
+# a temp _MEIPASS dir every run - but that temp dir gets wiped when the
+# exe closes, so anything we WRITE there (like PB saves) would vanish
+# every time. SAVE_DIR instead resolves to wherever the actual Shopmod
+# .exe file itself lives (a real, stable location the user controls),
+# falling back to this script's own directory when run unfrozen (dev
+# mode) - same pattern every PyInstaller onefile app needs for writable
+# data.
+SAVE_DIR = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+PB_SAVE_PATH = os.path.join(SAVE_DIR, "endless_pb.json")
 
 # A shop's items get picked once, at level-load time, from whatever is
 # in memory at that exact instant - sync_to_level has to win a race
@@ -69,6 +84,28 @@ PROCESS_TERMINATE = 0x0001
 MISSING_GAME_TICKS_TO_QUIT = 2  # 1s debounce (at the throttled process-check cadence) against a one-off find_pid() miss
 
 
+def _load_endless_pb():
+    """Best-depth-per-area from disk, or all zeros if missing/corrupt
+    (fresh install, or a user who deletes the save file - never a reason
+    to crash the whole controller)."""
+    try:
+        with open(PB_SAVE_PATH, "r", encoding="utf-8") as f:
+            values = json.load(f)
+        if isinstance(values, list) and len(values) == overlay_state.ENDLESS_AREA_COUNT:
+            return [int(v) for v in values]
+    except Exception:
+        pass
+    return [0] * overlay_state.ENDLESS_AREA_COUNT
+
+
+def _save_endless_pb(values):
+    try:
+        with open(PB_SAVE_PATH, "w", encoding="utf-8") as f:
+            json.dump(values, f)
+    except Exception:
+        pass  # best-effort - never block the controller on a disk write failing
+
+
 def _kill_process(pid):
     if pid is None:
         return
@@ -85,6 +122,7 @@ class App:
         self.base = None
         self.last_pid = None
         self.order = list(shop_patch.VARIANTS["Any% Shop"])
+        self._practice_mode = False
 
         # Lets the watchdog trigger the exact same shutdown path as the
         # tray icon/taskbar close/relaunch-toggle (see main()) when it
@@ -99,13 +137,21 @@ class App:
         self.panel_state = overlay_state.PanelStateReader()
         self.panel_state.set_assets_dir(ASSETS_DIR)
 
+        # Request: "how do pbs get stored... will it save across closing
+        # and opening the exe" - previously in-memory only on the DLL
+        # side. Loaded once here and re-seeded on every reconnect (see
+        # _reconnect_and_apply) in case the DLL itself got reinjected and
+        # lost its own in-memory best-depth array - see overlay_state.h's
+        # own comment for the full seed/publish scheme.
+        self._endless_pb = _load_endless_pb()
+
         self._stop = threading.Event()
         self._reconnect_and_apply()
         self._watchdog_thread = threading.Thread(target=self._watchdog_loop, daemon=True)
         self._watchdog_thread.start()
 
     def _apply_current_order(self):
-        if self.pm is None:
+        if self.pm is None or self._practice_mode:
             return
         try:
             shop_patch.sync_to_level(self.pm, self.base, self.order)
@@ -115,12 +161,14 @@ class App:
     def _reconnect_and_apply(self):
         try:
             self.pm, self.base = shop_patch.connect()
-            shop_patch.sync_to_level(self.pm, self.base, self.order)
+            if not self._practice_mode:
+                shop_patch.sync_to_level(self.pm, self.base, self.order)
             self.last_pid = find_pid()
             try:
                 overlay_inject.inject(self.last_pid, OVERLAY_DLL_PATH)
             except Exception:
                 pass  # watermark/panel are best-effort - never block shop forcing on them
+            self.panel_state.set_endless_best_depth_seed(self._endless_pb)
         except SystemExit:
             self.pm = None
         except Exception:
@@ -136,11 +184,23 @@ class App:
             if new_order and all(new_order):
                 self.order = new_order
 
+            # Practice mode wants vanilla, un-forced shops - restore once
+            # on the edge into practice mode, then skip sync_to_level
+            # entirely until it's switched back off.
+            practice_mode = self.panel_state.is_practice_mode()
+            if practice_mode != self._practice_mode:
+                self._practice_mode = practice_mode
+                if practice_mode and self.pm is not None:
+                    try:
+                        shop_patch.restore_vanilla(self.pm, self.base)
+                    except Exception:
+                        self.pm = None
+
             # The timing-critical part - runs every fast tick, using
             # whatever connection the last (throttled) process check
             # established. See sync_to_level/shop_patch for why this is
             # the part that actually needs to win a race.
-            if self.pm is not None:
+            if self.pm is not None and not self._practice_mode:
                 try:
                     shop_patch.sync_to_level(self.pm, self.base, self.order)
                 except Exception:
@@ -149,19 +209,41 @@ class App:
             if tick % PROCESS_CHECK_EVERY_N_TICKS != 0:
                 continue
 
+            # Endless PB persistence - same cadence as the other throttled
+            # checks below, since a new record is a rare event, not a
+            # race against level-load timing like sync_to_level above.
+            # Merging via max() per-area (never just overwriting with
+            # whatever the DLL currently reports) guards against a real
+            # edge case: right after a reconnect, shared memory can still
+            # read all-zeros for a moment before the DLL's own merge/
+            # publish has actually ticked even once - taking that at face
+            # value would silently wipe a real saved record back to 0.
+            current = self.panel_state.get_endless_best_depth()
+            merged = [max(c, s) for c, s in zip(current, self._endless_pb)]
+            if merged != self._endless_pb:
+                self._endless_pb = merged
+                _save_endless_pb(merged)
+
             pid = find_pid()
             if pid is None:
                 if self._game_present:
                     self._missing_game_ticks += 1
                     if self._missing_game_ticks >= MISSING_GAME_TICKS_TO_QUIT:
-                        # Spelunky closed or crashed on its own - close
-                        # Shopmod too instead of idling with nothing
-                        # to attach to.
+                        # Request ("add the watcher/self injector imma
+                        # gonna restart a few times") - stay alive and
+                        # keep polling instead of quitting when Spelunky
+                        # closes, so the next launch gets auto-reinjected
+                        # (via the pid != self.last_pid branch below)
+                        # without shop_forcer.py needing to be relaunched
+                        # by hand every time. Was: self._request_quit();
+                        # return - the two processes' lifetimes used to
+                        # be linked both ways (see __init__'s comment);
+                        # this side of that link is intentionally dropped
+                        # now. shutdown()'s own "closing Shopmod kills the
+                        # game" direction is untouched.
                         self._game_present = False
                         self.pm = None
                         self.last_pid = None
-                        self._request_quit()
-                        return
                 else:
                     self.pm = None
                     self.last_pid = None

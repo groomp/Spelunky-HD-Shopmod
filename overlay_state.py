@@ -17,6 +17,7 @@ PANEL_MAGIC = 0x53484D31
 VARIANT_COUNT = 2
 ITEMS_PER_VARIANT = 4
 ITEM_NAME_LEN = 16
+ENDLESS_AREA_COUNT = 5  # must match overlay_state.h's own ENDLESS_AREA_COUNT
 
 
 class PanelState(ctypes.Structure):
@@ -27,6 +28,10 @@ class PanelState(ctypes.Structure):
         ("assets_dir", ctypes.c_char * 260),
         ("variant_name", ctypes.c_char * 32),
         ("item_ids", (ctypes.c_char * ITEM_NAME_LEN) * ITEMS_PER_VARIANT),
+        ("practice_mode", ctypes.c_uint8),
+        ("debug_last_spawn_result", ctypes.c_int32),
+        ("endless_best_depth_seed", ctypes.c_int32 * ENDLESS_AREA_COUNT),
+        ("endless_best_depth", ctypes.c_int32 * ENDLESS_AREA_COUNT),
     ]
 
 
@@ -52,3 +57,24 @@ class PanelStateReader:
         self._last_generation = self._state.generation
         return [self._state.item_ids[i].value.decode("ascii", errors="ignore")
                 for i in range(ITEMS_PER_VARIANT)]
+
+    def is_practice_mode(self):
+        if self._state.magic != PANEL_MAGIC:
+            return False
+        return bool(self._state.practice_mode)
+
+    def debug_last_spawn_result(self):
+        return self._state.debug_last_spawn_result
+
+    def set_endless_best_depth_seed(self, values):
+        """Called once per connect/reinject with whatever was loaded from
+        disk - the DLL merges this into its own live best-depth array via
+        max(), so a previous session's PBs carry over without needing any
+        ready/consumed handshake."""
+        for i in range(min(len(values), ENDLESS_AREA_COUNT)):
+            self._state.endless_best_depth_seed[i] = values[i]
+
+    def get_endless_best_depth(self):
+        """Current live best-depth-per-area, as published by the DLL
+        (already merged with whatever seed was last set)."""
+        return list(self._state.endless_best_depth)

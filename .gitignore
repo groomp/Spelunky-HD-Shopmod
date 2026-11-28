@@ -11,6 +11,27 @@ overlay/*.lib
 tools/ghidra_11.2.1_PUBLIC/
 tools/ghidra.zip
 ghidra_proj/
+ghidra_specs_proj/
+
+# Copy of the game's own dev-tool DLL, used as decompile input - not ours to redistribute
+tools/specs.dll
+
+# Debug build artifacts (overlay.cpp is the source of truth)
+overlay/overlay_debug.map
+overlay/overlay_debug_unused.dll
+
+# Runtime save data (generated per-install, not a project file)
+endless_pb.json
+
+# Scratch/diagnostic output accumulated during reverse-engineering sessions
+scratchpad_*
+screenshot_game.bmp
+tools/*.log
+tools/*.bin
+tools/*.pkl
+tools/*.bmp
+tools/*.png
+tools/sfx_candidates/
 
 # Python
 __pycache__/

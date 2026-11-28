@@ -26,6 +26,11 @@ static const char* ITEM_NAMES[] = {
 };
 #define ITEM_COUNT 7
 
+// Must match overlay.cpp's own AREA_COUNT enum value (5 areas: Dwelling/
+// Jungle/Ice Caves/Temple/Hell) - kept as a separate macro here since
+// this header doesn't share overlay.cpp's AreaType enum.
+#define ENDLESS_AREA_COUNT 5
+
 #pragma pack(push, 1)
 struct PanelState {
     uint32_t magic;
@@ -33,5 +38,20 @@ struct PanelState {
     char assets_dir[260];
     char variant_name[32];
     char item_ids[ITEMS_PER_VARIANT][ITEM_NAME_LEN];
+    uint8_t practice_mode; // 1 while practice mode is active - shops should run vanilla, not forced, while this is set
+    int32_t debug_last_spawn_result; // temporary - CallSpawnEntity's return value, for diagnosing the mattock/paste spawn issue
+    // Endless-mode PB persistence (request: "will it save across closing
+    // and opening the exe" - previously in-memory only). Two one-way
+    // channels, same shared block: the controller writes
+    // endless_best_depth_seed once per connect/reinject (whatever it
+    // loaded from disk), and the DLL merges it into its own live
+    // g_endlessBestDepth via max() every frame - no ready/consumed flags
+    // needed, since the merge is idempotent and the DLL's own value only
+    // ever climbs during play anyway. The DLL publishes its current live
+    // best back out via endless_best_depth whenever it actually updates
+    // (not every frame - this only changes when a new depth record is
+    // set), and the controller persists that to disk on change.
+    int32_t endless_best_depth_seed[ENDLESS_AREA_COUNT];
+    int32_t endless_best_depth[ENDLESS_AREA_COUNT];
 };
 #pragma pack(pop)
