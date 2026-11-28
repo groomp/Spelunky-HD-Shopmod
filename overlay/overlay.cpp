@@ -1686,8 +1686,27 @@ static void SwitchMode(int direction) {
     // Mode branch). g_loadoutToggles is now ONLY ever read while
     // g_olmecMode is true, so leaving boss mode doesn't need to touch it
     // at all - whatever it's left at simply stops being consulted.
+    bool wasSpecialMode = g_olmecMode || g_endlessMode;
     if (oldMode == MODE_PRACTICE) g_olmecMode = false;
     if (oldMode == MODE_ENDLESS) g_endlessMode = false;
+    // Request: "i have hell selected in endless mode, i switch to
+    // shopmod, and i reset in shopmod im still in hell instead of the
+    // mines" - the Quick-Restart-target field (+0x44734C) only ever gets
+    // written WHILE g_olmecMode/g_endlessMode is true (see
+    // ApplyLockedItems); but ApplyLockedItems itself never even runs
+    // during Shop Mode (TickPracticeMode returns before reaching it
+    // there), so its own reset-to-0 fallback can't fix this on its own.
+    // A one-time explicit write here, the instant we actually leave a
+    // special mode, is simplest and sufficient - this field doesn't need
+    // continuous reinforcement, it's just a "where to go next" pointer
+    // nothing else touches asynchronously.
+    if (wasSpecialMode && !g_olmecMode && !g_endlessMode) {
+        uintptr_t moduleBase = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+        uint32_t globalState = *reinterpret_cast<uint32_t*>(moduleBase + GLOBAL_STATE_STATIC_OFFSET);
+        if (globalState) {
+            *reinterpret_cast<int32_t*>(globalState + 0x44734C) = 0;
+        }
+    }
 
     if (g_mode == MODE_ENDLESS) {
         // Auto-engage the area the selector is already showing, instead
@@ -2224,7 +2243,7 @@ static void ApplyLockedItems(uint32_t globalState) {
     // there on its own - no need to intercept or race against that
     // sequence at all, which every previous attempt at this ended up
     // doing (and which kept causing edge cases like the "End Adventure"
-    // cascade). Left untouched outside boss-practice mode.
+    // cascade).
     if (g_olmecMode) {
         *reinterpret_cast<int32_t*>(globalState + 0x44734C) = g_bossTarget;
     } else if (g_endlessMode) {
@@ -2233,6 +2252,16 @@ static void ApplyLockedItems(uint32_t globalState) {
         // vanilla death screen left completely alone (see the isDeath
         // branch below).
         *reinterpret_cast<int32_t*>(globalState + 0x44734C) = AREA_START[g_endlessArea];
+    } else {
+        // Request: "i have hell selected in endless mode, i switch to
+        // shopmod, and i reset in shopmod im still in hell instead of
+        // the mines" - this field was previously left untouched outside
+        // boss-practice/endless mode, meaning it just kept whatever the
+        // last-engaged special mode pointed it at forever, even after
+        // switching away to plain Shop/Practice. Reset back to vanilla
+        // 1-1 whenever neither special mode is active, so Quick Restart/
+        // death outside them behaves normally again.
+        *reinterpret_cast<int32_t*>(globalState + 0x44734C) = 0;
     }
 }
 
