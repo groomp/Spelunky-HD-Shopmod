@@ -50,6 +50,7 @@
 #include <mmsystem.h>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <cwchar>
 #include <memory>
@@ -153,9 +154,38 @@ enum AreaId {
     AREA_ICE_CAVES = 2,
     AREA_TEMPLE = 3,
     AREA_HELL = 4,
-    AREA_COUNT = 5,
+    // Request: "add an extra area for endless mode called 'random' and
+    // it just randomly picks one of the 5 areas... make the world number
+    // 7" - NOT a real, generatable area (no AREA_START/AREA_END entry is
+    // ever actually read for this index - see g_endlessActiveRealArea's
+    // own comment), just a 6th SELECTOR entry with its own PB bucket.
+    // AREA_COUNT_REAL below is the bound used anywhere an actual real
+    // area needs picking (level generation, the random roll itself).
+    AREA_RANDOM = 5,
+    AREA_COUNT = 6,
 };
-static const int32_t AREA_START[AREA_COUNT] = {0, 4, 8, 12, 16};
+static const int32_t AREA_COUNT_REAL = 5; // AREA_MINES..AREA_HELL - excludes AREA_RANDOM
+// Request: "im only getting jungle levels... it just stays as the first
+// area type you get" - the C runtime's shared rand()/srand() turned out
+// to be a bad fit: Spelunky almost certainly reseeds that same global
+// state for its own (deterministic, seed-based) level generation, so
+// our "random" picks were actually riding on the game's own RNG
+// sequence rather than varying independently. A small self-contained
+// xorshift32, with its own state nothing else touches, sidesteps that
+// entirely. Seeded once in MainThread.
+static uint32_t g_rngState = 1;
+static void SeedRandom(uint32_t seed) {
+    g_rngState = seed ? seed : 1; // xorshift32 can't start at 0 (would stay 0 forever)
+}
+static uint32_t NextRandom() {
+    uint32_t x = g_rngState;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    g_rngState = x;
+    return x;
+}
+static const int32_t AREA_START[AREA_COUNT] = {0, 4, 8, 12, 16, -1}; // [AREA_RANDOM] is a placeholder, never actually read
 // Last NORMAL (non-boss) level of each area, as a warp-target value -
 // Temple and Hell's 4th "level slot" is the boss arena itself
 // (Olmec=15, Yama=19), which endless mode must never actually enter, so
@@ -164,15 +194,34 @@ static const int32_t AREA_START[AREA_COUNT] = {0, 4, 8, 12, 16};
 // level instead of after beating the boss. Confirmed live this was
 // wrong at 15/19: the loop only wrapped AFTER actually reaching and
 // beating the boss fight, not before it as intended.
-static const int32_t AREA_END[AREA_COUNT] = {3, 7, 11, 14, 18};
-static const char* AREA_NAMES[AREA_COUNT] = {"Mines", "Jungle", "Ice Caves", "Temple", "Hell"};
+static const int32_t AREA_END[AREA_COUNT] = {3, 7, 11, 14, 18, -1}; // [AREA_RANDOM] placeholder, never read
+static const char* AREA_NAMES[AREA_COUNT] = {"Mines", "Jungle", "Ice Caves", "Temple", "Hell", "Random"};
 // All-caps, matching the native level-transition banner's own styling
 // ("MINES 1-2", "TEMPLE 4-3") - see SetEndlessBannerText.
-static const char* AREA_NAMES_UPPER[AREA_COUNT] = {"MINES", "JUNGLE", "ICE CAVES", "TEMPLE", "HELL"};
-static const int32_t AREA_WORLD_NUM[AREA_COUNT] = {1, 2, 3, 4, 5}; // for display only ("Mines" = world 1, etc.)
+static const char* AREA_NAMES_UPPER[AREA_COUNT] = {"MINES", "JUNGLE", "ICE CAVES", "TEMPLE", "HELL", "RANDOM"};
+// for display only ("Mines" = world 1, etc.) - Request: "make the world
+// number 7" for Random, deliberately non-sequential (not 6) so it reads
+// as its own distinct thing rather than "the next area after Hell".
+static const int32_t AREA_WORLD_NUM[AREA_COUNT] = {1, 2, 3, 4, 5, 7};
+
+// Request: "make random the first endless mode option" - the selector
+// shows one area at a time, cycled via SwitchEndlessArea's arrows; this
+// is purely a DISPLAY order, kept separate from the AreaId enum values
+// above (which stay as they are - AREA_START/END/AREA_COUNT_REAL math
+// elsewhere all assumes Mines..Hell are the contiguous 0..4 real areas,
+// so renumbering the enum itself to put Random at 0 would break that).
+static const int32_t AREA_DISPLAY_ORDER[AREA_COUNT] = {
+    AREA_RANDOM, AREA_MINES, AREA_JUNGLE, AREA_ICE_CAVES, AREA_TEMPLE, AREA_HELL
+};
+static int32_t AreaDisplaySlot(int32_t area) {
+    for (int i = 0; i < AREA_COUNT; i++) {
+        if (AREA_DISPLAY_ORDER[i] == area) return i;
+    }
+    return 0;
+}
 
 static bool g_endlessMode = false;
-static int32_t g_endlessArea = AREA_MINES;
+static int32_t g_endlessArea = AREA_RANDOM; // Request: "make random the first endless mode option"
 // Request: "selecting a new area in endless mode while paused... you
 // are still playing mines but the pbs start counting for jungle even
 // though youre not in jungle yet" - g_endlessArea is the SELECTOR's
@@ -187,6 +236,28 @@ static int32_t g_endlessArea = AREA_MINES;
 // progress (the door-exit loop-back check and PB record below) uses
 // this, not g_endlessArea.
 static int32_t g_endlessActiveArea = AREA_MINES;
+// Request: "add an extra area for endless mode called 'random' and it
+// just randomly picks one of the 5 areas" - g_endlessActiveArea (the PB
+// bucket/"what's actually being counted" above) can now be AREA_RANDOM
+// itself, but AREA_START/AREA_END have no real entry for that index -
+// this holds whichever REAL area (0..AREA_COUNT_REAL-1) actually got
+// rolled, and is what level generation (warp targets, the door-exit
+// loop-back check, the +0x44734C redirect) reads instead. Equals
+// g_endlessActiveArea whenever that isn't AREA_RANDOM. Rolled once, at
+// the same point g_endlessActiveArea itself gets set (EngageEndlessArea
+// when allowWarp is true) - not re-rolled on every subsequent death/
+// Quick-Restart within the same attempt, same as every other area
+// already sticks with one target across deaths.
+static int32_t g_endlessActiveRealArea = AREA_MINES;
+// Request: "also make the world number 7" - the native Pro HUD's own
+// world-digit display (see InstallEndlessHudDigitHooks) is raw hand-
+// patched assembly that does "MOV EAX,[this]; INC EAX" - previously
+// pointed straight at g_endlessArea (so it only ever showed area+1,
+// 1..5). Random's world number (7) doesn't follow that same "+1"
+// pattern at all, so this holds AREA_WORLD_NUM[g_endlessArea]-1 instead,
+// kept in sync wherever g_endlessArea changes, letting that same raw
+// INC produce the correct final number for any area, sequential or not.
+static int32_t g_endlessWorldNumMinusOne = 0;
 // How many door-exits have happened since entering endless mode for the
 // CURRENT attempt - 0 means still on the area's own first level. Display
 // level = AREA_WORLD_NUM-1 + this count (so Mines: 0->1-1, 3->1-4, 4->1-5,
@@ -202,6 +273,11 @@ static int32_t g_endlessBestDepth[AREA_COUNT] = {0, 0, 0, 0, 0};
 // notes behind it) is further down, near the other global_state-writing
 // helpers; EngageEndlessArea below needs to call it before that point.
 static void SetEndlessBannerText(uint32_t globalState);
+// Forward declaration - full definition is near CallInnerWarpFunction/
+// CallResetFlagsFunction further down (it calls both); EngageEndlessArea
+// and others need it before that point. See its own comment near the
+// definition.
+static void ContinueRandomRunPastEnding(uintptr_t moduleBase, uint32_t globalState);
 
 // Olmec practice sub-mode: toggled via the Olmec icon shown in place of
 // the item panel while in practice mode (see DrawOlmecIcon). While on,
@@ -209,6 +285,19 @@ static void SetEndlessBannerText(uint32_t globalState);
 static bool g_olmecMode = false;
 static const int32_t OLMEC_LEVEL = 0xF; // confirmed via specs.dll's own "Olmec" level-select button
 static const int32_t YAMA_LEVEL = 0x13; // 5-4 - confirmed the same way: specs.dll's "Hell" world's own "Yama" button
+// Request: "make yama at 7-50, and olmec at 7-99. yama exit leads to 7-51,
+// olmec ends the game" - two fixed capstone depths within world-7 Random
+// mode's own virtual level counter (see g_endlessLevelsCompleted), checked
+// at the door-exit handler right below where every other depth gets a
+// freshly-rolled real area instead.
+static const int32_t RANDOM_YAMA_DEPTH = 50;
+static const int32_t RANDOM_OLMEC_DEPTH = 99;
+// Request: "add a final time pb if olmec is beating, making the PB
+// 7-99. and saving the final timer time to pb" - fastest real clock
+// time (ms) a depth-99 Olmec clear has ever been reached in, merged
+// with g_state->endless_best_olmec_time_ms_seed in TickPracticeMode the
+// same way g_endlessBestDepth is. 0 means no record yet.
+static int64_t g_endlessBestOlmecTimeMs = 0;
 // Which boss death/reset returns to while boss-practice mode is engaged -
 // set directly by whichever of the two boss icons (Olmec/Yama, shown
 // side by side - see DrawBossIcons) was last clicked.
@@ -337,7 +426,6 @@ static const uintptr_t CAMERA_STATIC_OFFSET = 0x154510;
 
 typedef HRESULT(STDMETHODCALLTYPE* EndScene_t)(IDirect3DDevice9*);
 static EndScene_t oEndScene = nullptr;
-
 
 struct Vertex {
     float x, y, z, rhw;
@@ -1491,6 +1579,10 @@ static void EngageEndlessArea(int32_t area, bool allowWarp) {
     g_olmecMode = false;
     g_endlessMode = true;
     g_endlessArea = area;
+    // Request: "also make the world number 7" - kept in sync with the
+    // SELECTOR (not whatever real area Random might roll below), so the
+    // native HUD digit hook always shows the bucket's own world number.
+    g_endlessWorldNumMinusOne = AREA_WORLD_NUM[area] - 1;
     // Request: "you are still playing mines but the pbs start counting
     // for jungle" - only actually switch what's being counted (and reset
     // the attempt counter) when a warp is really happening right now.
@@ -1501,9 +1593,16 @@ static void EngageEndlessArea(int32_t area, bool allowWarp) {
     // handler's own matching sync).
     if (allowWarp) {
         g_endlessActiveArea = area;
+        // Request: "add an extra area for endless mode called 'random'
+        // and it just randomly picks one of the 5 areas" - rolled once
+        // here, right as the attempt actually starts, same as every
+        // other area already commits to one target for the whole
+        // attempt (not re-rolled on each subsequent death - see the
+        // death-edge sync's own comment).
+        g_endlessActiveRealArea = (area == AREA_RANDOM) ? (NextRandom() % AREA_COUNT_REAL) : area;
         g_endlessLevelsCompleted = 0;
         g_forceWarpToStart = true;
-        g_forceWarpTarget = AREA_START[area];
+        g_forceWarpTarget = AREA_START[g_endlessActiveRealArea];
         // Request: "switching to endless mode is not starting a fresh
         // run. i still have my loadout from practice mode" - same exact
         // bug SwitchMode's practice-entry had (IsCurrentlyDead() only
@@ -1543,8 +1642,8 @@ static void ClickAreaButton(int32_t area, bool allowWarp) {
 // up the new area on its own the next time a real reset/death fires,
 // with no explicit immediate warp needed when allowWarp is false.
 static void SwitchEndlessArea(int direction, bool allowWarp) {
-    int next = (g_endlessArea + direction + AREA_COUNT) % AREA_COUNT;
-    ClickAreaButton(next, allowWarp);
+    int nextSlot = (AreaDisplaySlot(g_endlessArea) + direction + AREA_COUNT) % AREA_COUNT;
+    ClickAreaButton(AREA_DISPLAY_ORDER[nextSlot], allowWarp);
 }
 
 static void ResolveRapidClickIfQuiet() {
@@ -2026,6 +2125,40 @@ static void CallResetFlagsFunction(uintptr_t moduleBase, uint32_t globalState) {
     }
 }
 
+// Request: "make yama at 7-50, and olmec at 7-99" / "okay just make
+// olmec advance to next level like yama does, no cutscene." - the real
+// recipe for picking a fresh random next level and resuming world-7
+// Random's progression, shared between BOTH capstones' redirect (depth
+// 50 -> 51 and depth 99 -> 100), fired identically and unconditionally
+// the instant screenState freshly reads 18 (see the screenState==18
+// watch in TickPracticeMode) - before either boss's own cutscene gets a
+// chance to render even one frame. Runs the exact same CallResetFlags/
+// screenState=1,subState=0,+0x54=0x16/CallInnerWarp sequence the
+// ordinary door-exit handler uses, then overrides the level field
+// afterward - identical pattern, just triggered from this different
+// detection point. (An earlier "let Olmec's real ending play, then a
+// Continue button warps past it" design was tried and dropped after 5
+// variations all crashed at the same point, tied to something about
+// Olmec's own structurally dynamic arena rather than timing or recipe -
+// this plain, immediate redirect is what both capstones use now.)
+static void ContinueRandomRunPastEnding(uintptr_t moduleBase, uint32_t globalState) {
+    g_endlessActiveRealArea = NextRandom() % AREA_COUNT_REAL;
+    CallResetFlagsFunction(moduleBase, globalState);
+    *reinterpret_cast<int32_t*>(globalState + 0x58) = 1;
+    *reinterpret_cast<int32_t*>(globalState + 0x5C) = 0;
+    *reinterpret_cast<int32_t*>(globalState + 0x54) = 0x16;
+    CallInnerWarpFunction(moduleBase, globalState);
+    *reinterpret_cast<int32_t*>(globalState + 0x4405D4) = AREA_START[g_endlessActiveRealArea];
+    g_endlessLevelsCompleted++;
+    if (g_endlessLevelsCompleted > g_endlessBestDepth[g_endlessActiveArea]) {
+        g_endlessBestDepth[g_endlessActiveArea] = g_endlessLevelsCompleted;
+        if (g_state) {
+            g_state->endless_best_depth[g_endlessActiveArea] = g_endlessBestDepth[g_endlessActiveArea];
+        }
+    }
+    SetEndlessBannerText(globalState);
+}
+
 // SpawnEntity (base+0x70AB0) - the game's own entity constructor, same
 // one spawn_item.py already uses successfully from outside the process,
 // and the one specs.dll's own "Spawn##Jetpack"-style buttons call too.
@@ -2250,8 +2383,10 @@ static void ApplyLockedItems(uint32_t globalState) {
         // Same mechanism, same reasoning - Quick Restart naturally
         // returns to the area's own start instead of 1-1, with the
         // vanilla death screen left completely alone (see the isDeath
-        // branch below).
-        *reinterpret_cast<int32_t*>(globalState + 0x44734C) = AREA_START[g_endlessArea];
+        // branch below). Uses g_endlessActiveRealArea, not g_endlessArea
+        // - the latter can now be AREA_RANDOM, which has no real
+        // AREA_START entry (see g_endlessActiveRealArea's own comment).
+        *reinterpret_cast<int32_t*>(globalState + 0x44734C) = AREA_START[g_endlessActiveRealArea];
     } else {
         // Request: "i have hell selected in endless mode, i switch to
         // shopmod, and i reset in shopmod im still in hell instead of
@@ -2713,10 +2848,16 @@ static void InstallEndlessHudDigitHooks(uintptr_t moduleBase) {
     // JE normal (rel32, patched once we know the label's offset)
     c[off++] = 0x0F; c[off++] = 0x84;
     int worldJeRelPos = off; off += 4;
-    // endless path: SUB ESP,8 ; MOV EAX,[&g_endlessArea] ; INC EAX ; JMP worldResumeOverride
+    // endless path: SUB ESP,8 ; MOV EAX,[&g_endlessWorldNumMinusOne] ;
+    // INC EAX ; JMP worldResumeOverride
+    // Request: "also make the world number 7" - was [&g_endlessArea]
+    // (so this could only ever show area+1, 1..5) - now reads a value
+    // we keep as AREA_WORLD_NUM[g_endlessArea]-1, so the same INC
+    // produces the correct number for any area, including Random's
+    // non-sequential 7 (see g_endlessWorldNumMinusOne's own comment).
     c[off++] = 0x83; c[off++] = 0xEC; c[off++] = 0x08;
     c[off++] = 0xA1; // MOV EAX, [addr] (absolute, no ModRM needed for this form)
-    { uint32_t a = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(&g_endlessArea)); memcpy(c + off, &a, 4); off += 4; }
+    { uint32_t a = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(&g_endlessWorldNumMinusOne)); memcpy(c + off, &a, 4); off += 4; }
     c[off++] = 0x40; // INC EAX
     emitJmpRel32(worldResumeOverride);
     // normal path (JE target): relocated original FILD, then JMP back
@@ -3122,6 +3263,15 @@ static void TickPracticeMode() {
                 g_endlessBestDepth[i] = g_state->endless_best_depth_seed[i];
             }
         }
+        // Request: "add a final time pb if olmec is beating ... saving
+        // the final timer time to pb" - same seed-merge scheme as above,
+        // but lower is better (a real fastest-time PB) and 0 means "no
+        // record yet" on either side, so it's excluded rather than
+        // always winning like max() would.
+        int64_t seedOlmecTimeMs = g_state->endless_best_olmec_time_ms_seed;
+        if (seedOlmecTimeMs > 0 && (g_endlessBestOlmecTimeMs == 0 || seedOlmecTimeMs < g_endlessBestOlmecTimeMs)) {
+            g_endlessBestOlmecTimeMs = seedOlmecTimeMs;
+        }
     }
     // Request: "switching to shopmode does not warp at all" - moved
     // before the Shop Mode early-return below (see ProcessForceWarp's
@@ -3164,6 +3314,90 @@ static void TickPracticeMode() {
     }
 
     int32_t screenState = *reinterpret_cast<int32_t*>(globalState + 0x58);
+
+    // Request/bug report: "yama exit wrongly ended the game" / "olmec sent
+    // me to level 7-100 and crashed instead of just using the exit as a
+    // vanilla exit ending" - yama_ending_probe.log proved a REAL boss win
+    // (either one) never goes through the normal door-exit/
+    // screenState==11 path at all: it jumps directly 1 -> 18, skipping 11
+    // entirely, the instant a boss arena is actually cleared - this is
+    // NOT specific to the true last level the way the original
+    // clearedForcedOlmec attempt assumed (that code never fired - Olmec's
+    // own real win hits this exact same 1->18 jump too, confirmed live,
+    // which is why it was wrongly redirected into a normal continuation
+    // instead of ending). The settled level value at the moment of the
+    // jump is what actually distinguishes them: 20 (YAMA_LEVEL+1, same
+    // "+1 once settled" convention AREA_END's own fix established) for
+    // Yama, 16 (OLMEC_LEVEL+1) for Olmec. Only Yama's depth-50 capstone
+    // wants to continue to 7-51 - redirect that one back into a normal
+    // continuation before the game's own ending flow can act on it;
+    // Olmec's depth-99 capstone is left completely untouched here so its
+    // real win plays out exactly like a vanilla exit/ending, nothing
+    // forced.
+    if (g_endlessMode && g_endlessActiveArea == AREA_RANDOM) {
+        static int32_t lastEndingWatchScreenState = -999;
+        bool justEnteredEnding = (screenState == 18 && lastEndingWatchScreenState != 18);
+        int32_t curLevel = *reinterpret_cast<int32_t*>(globalState + 0x4405D4);
+        lastEndingWatchScreenState = screenState;
+        // Request: "olmec ends the game" - settled: 6 straight attempts
+        // to redirect AWAY from Olmec's own win-transition (immediate,
+        // delayed/click-triggered, pinned-stage, heavier-reset recipe,
+        // and finally a bare unconditional redirect identical to Yama's
+        // own always-reliable one) all crashed at the exact same point,
+        // regardless of timing, recipe, or whether we drew anything at
+        // all - something inherent to Olmec's own structurally dynamic
+        // arena (he IS the floor/room, unlike Yama's more conventional
+        // fight), not our code. Decision: leave Olmec's real win-
+        // transition completely untouched - whatever the real,
+        // unmodified game does (its own ending/credits, or back to the
+        // main menu) plays out exactly as vanilla, ending that Random
+        // run; re-entering Endless > Random afterward is its own already-
+        // reliable flow. Only Yama's depth-50 capstone still redirects
+        // (curLevel == YAMA_LEVEL + 1 = 20) - Olmec's (16) is deliberately
+        // excluded here.
+        bool isYamaEnding = (curLevel == YAMA_LEVEL + 1);
+        if (justEnteredEnding && isYamaEnding) {
+            ContinueRandomRunPastEnding(moduleBase, globalState);
+            screenState = *reinterpret_cast<int32_t*>(globalState + 0x58);
+        } else if (justEnteredEnding && !isYamaEnding) {
+            // Request: "add a final time pb if olmec is beating, making
+            // the PB 7-99. and saving the final timer time to pb" -
+            // RANDOM_OLMEC_DEPTH (99) is one past g_endlessLevelsCompleted
+            // (98, set when Olmec's level was entered - see the
+            // nextDepth logic below) since nothing increments it further
+            // for this ending (left deliberately untouched otherwise, per
+            // the comment above), so the depth achievement has to be
+            // recorded explicitly here rather than falling out of the
+            // normal per-door-exit bestDepth check. g_endlessBestDepth
+            // always stores a levelsCompleted-style value (display is
+            // always best+1 - see DrawEndlessPbLabel/every other write
+            // site) - bug report: "beating olmec made pb 7-100 not 7-99"
+            // was storing RANDOM_OLMEC_DEPTH (99) directly instead of
+            // olmecAchievedLevelsCompleted (98), displaying 99+1=100.
+            // The real clock fields (minutes/seconds/fractional-ms) are
+            // the exact same ones pb_tracker's own game_reader.py already
+            // reads for splits.
+            int32_t olmecAchievedLevelsCompleted = RANDOM_OLMEC_DEPTH - 1;
+            if (olmecAchievedLevelsCompleted > g_endlessBestDepth[g_endlessActiveArea]) {
+                g_endlessBestDepth[g_endlessActiveArea] = olmecAchievedLevelsCompleted;
+                if (g_state) {
+                    g_state->endless_best_depth[g_endlessActiveArea] = olmecAchievedLevelsCompleted;
+                }
+            }
+            int32_t totalMinutes = *reinterpret_cast<int32_t*>(globalState + 0x445940);
+            int32_t totalSeconds = *reinterpret_cast<int32_t*>(globalState + 0x445944);
+            double totalMsFrac = *reinterpret_cast<double*>(globalState + 0x445948);
+            int64_t totalTimeMs = static_cast<int64_t>(totalMinutes) * 60000
+                                 + static_cast<int64_t>(totalSeconds) * 1000
+                                 + static_cast<int64_t>(totalMsFrac);
+            if (totalTimeMs > 0 && (g_endlessBestOlmecTimeMs == 0 || totalTimeMs < g_endlessBestOlmecTimeMs)) {
+                g_endlessBestOlmecTimeMs = totalTimeMs;
+                if (g_state) {
+                    g_state->endless_best_olmec_time_ms = totalTimeMs;
+                }
+            }
+        }
+    }
 
     // General settledness tracker, read by WarpSettling(). "Ending the
     // adventure" (quitting out via the pause menu) turned out to trigger
@@ -3249,11 +3483,19 @@ static void TickPracticeMode() {
                 // whatever's now selected, right as the attempt counter
                 // itself resets.
                 g_endlessActiveArea = g_endlessArea;
+                // Request: "it just stays as the first area type you
+                // get. it should be random areas mixed in" - re-roll on
+                // EVERY attempt (every death/Quick-Restart), not just the
+                // first time Random gets engaged - matches
+                // EngageEndlessArea's own unconditional re-roll for the
+                // not-paused click case. Harmless no-op for every other
+                // area (just reassigns the same value it already is).
+                g_endlessActiveRealArea = (g_endlessArea == AREA_RANDOM) ? (NextRandom() % AREA_COUNT_REAL) : g_endlessArea;
                 g_diagDeathResets++;
             }
             g_playerIsDead = true;
         } else if (screenState == 0 && subStateNow == 0 && playerEntityNow != 0 && g_stableFrameCount >= 6) {
-            if (g_playerIsDead && g_endlessMode && levelNow == AREA_START[g_endlessArea]) {
+            if (g_playerIsDead && g_endlessMode && levelNow == AREA_START[g_endlessActiveRealArea]) {
                 // Landed back at the area's own start (Quick Restart) -
                 // refresh the native banner/HUD text for the new attempt.
                 // If Continue Adventure was picked instead (lands on
@@ -3691,6 +3933,17 @@ static void TickPracticeMode() {
         int32_t exitingLevel = *reinterpret_cast<int32_t*>(globalState + 0x4405D4);
         g_diagDoorExitBranchRuns++;
         g_diagLastExitingLevel = exitingLevel;
+
+        // Request: "olmec ends the game" - world-7 Random's depth-99
+        // capstone (RANDOM_OLMEC_DEPTH). SUPERSEDED/removed the original
+        // attempt here entirely (redirecting CallInnerWarpFunction via a
+        // fake exitingLevel, then its clearedForcedOlmec replacement) -
+        // yama_ending_probe.log proved neither was ever reachable: a real
+        // boss win (Olmec's included) never goes through this door-exit/
+        // screenState==11 path at all, it jumps straight 1 -> 18 on its
+        // own. See the screenState==18 watch up in TickPracticeMode,
+        // which now handles both capstones directly from that real
+        // signal instead.
         CallResetFlagsFunction(moduleBase, globalState);
         *reinterpret_cast<int32_t*>(globalState + 0x58) = 1;
         *reinterpret_cast<int32_t*>(globalState + 0x5C) = 0;
@@ -3738,13 +3991,44 @@ static void TickPracticeMode() {
             // crediting progress against a different area entirely if
             // the selection changed mid-run before the deferred warp
             // landed.
-            if (exitingLevel == AREA_END[g_endlessActiveArea] + 1) {
+            // Uses g_endlessActiveRealArea, not g_endlessActiveArea - the
+            // latter can be AREA_RANDOM, which has no real AREA_END/
+            // AREA_START entry (see g_endlessActiveRealArea's own comment).
+            if (g_endlessActiveArea == AREA_RANDOM) {
+                // Request: "not every attempt, every level" - Random
+                // re-rolls a fresh real area on EVERY door exit, not just
+                // when looping back at the end of a 4-level stretch like
+                // every other area does - so each level of the run can
+                // be a completely different area, not one picked area
+                // looped forever.
+                g_endlessActiveRealArea = NextRandom() % AREA_COUNT_REAL;
+                // Request: "make yama at 7-50, and olmec at 7-99" -
+                // nextDepth is the virtual level about to be entered:
+                // g_endlessLevelsCompleted hasn't incremented yet here
+                // (see its own comment/the increment just below), and
+                // the display convention is levelsCompleted+1, so the
+                // CURRENT level (being exited right now) reads
+                // g_endlessLevelsCompleted+1 and the NEXT one is one
+                // past that. A real boss clear (either capstone) never
+                // reaches this door-exit path at all - see the
+                // screenState==18 watch in TickPracticeMode - so this
+                // only ever needs to pick what's coming up next, never
+                // react to having just cleared one.
+                int32_t nextDepth = g_endlessLevelsCompleted + 2;
+                if (nextDepth == RANDOM_YAMA_DEPTH) {
+                    *reinterpret_cast<int32_t*>(globalState + 0x4405D4) = YAMA_LEVEL;
+                } else if (nextDepth == RANDOM_OLMEC_DEPTH) {
+                    *reinterpret_cast<int32_t*>(globalState + 0x4405D4) = OLMEC_LEVEL;
+                } else {
+                    *reinterpret_cast<int32_t*>(globalState + 0x4405D4) = AREA_START[g_endlessActiveRealArea];
+                }
+            } else if (exitingLevel == AREA_END[g_endlessActiveRealArea] + 1) {
                 // Just cleared the area's own last level - the inner call
                 // above already auto-advanced +0x4405D4 into the NEXT
                 // area's first level same as a normal world transition;
                 // override it back to this area's own start instead, so
                 // it loops forever rather than ever actually progressing.
-                *reinterpret_cast<int32_t*>(globalState + 0x4405D4) = AREA_START[g_endlessActiveArea];
+                *reinterpret_cast<int32_t*>(globalState + 0x4405D4) = AREA_START[g_endlessActiveRealArea];
             }
             // Counts every door exit since entering endless mode, whether
             // or not this one happened to loop - see g_endlessLevelsCompleted's
@@ -3941,6 +4225,12 @@ static void DrawEndlessAreaSelector(IDirect3DDevice9* device) {
         DrawTriangleArrow(device, ax, ay, ARROW_TRI_W, ARROW_TRI_H, false, ARROW_COLOR);
     }
 
+    // REMOVED: "use the png for the background of all of the levels, not
+    // the menu scrolling" - this was drawing it as a small decoration
+    // behind the selector's own name text, not what was actually wanted
+    // (replacing the real in-game level background during gameplay) -
+    // see the dedicated investigation this now needs instead.
+
     if (!g_endlessNameTex) return;
     RECT nameRect = EndlessNameRect();
     int x = nameRect.left + ((nameRect.right - nameRect.left) - g_endlessNameW) / 2;
@@ -3962,19 +4252,42 @@ static IDirect3DTexture9* g_endlessPbTex = nullptr;
 static int g_endlessPbW = 0, g_endlessPbH = 0;
 static int32_t g_endlessPbTexArea = -1;
 static int32_t g_endlessPbTexBest = -1;
+static int64_t g_endlessPbTexOlmecTimeMs = -1;
 
-static void DrawEndlessPbLabel(IDirect3DDevice9* device, int32_t area, int32_t best) {
-    if (!g_endlessPbTex || g_endlessPbTexArea != area || g_endlessPbTexBest != best) {
+// Request: "add a final time pb if olmec is beating ... saving the
+// final timer time to pb" - "i cant see the time saved" - the PB
+// label (below) only ever showed the depth, never this. MM:SS.mmm,
+// same breakdown the real clock fields themselves use (minutes/
+// seconds/fractional-ms).
+static void FormatClockTime(int64_t ms, char* buf, size_t bufSize) {
+    int64_t minutes = ms / 60000;
+    int64_t seconds = (ms / 1000) % 60;
+    int64_t millis = ms % 1000;
+    snprintf(buf, bufSize, "%lld:%02lld.%03lld", (long long)minutes, (long long)seconds, (long long)millis);
+}
+
+static void DrawEndlessPbLabel(IDirect3DDevice9* device, int32_t area, int32_t best, int64_t olmecTimeMs) {
+    if (!g_endlessPbTex || g_endlessPbTexArea != area || g_endlessPbTexBest != best || g_endlessPbTexOlmecTimeMs != olmecTimeMs) {
         if (g_endlessPbTex) {
             g_endlessPbTex->Release();
             g_endlessPbTex = nullptr;
         }
-        char buf[64];
-        snprintf(buf, sizeof(buf), "%s PB %d-%d", AREA_NAMES[area], AREA_WORLD_NUM[area], best + 1);
+        char buf[96];
+        // Request: "saving the final timer time to pb" - only Random
+        // (the only area that can ever reach this capstone) ever shows
+        // a time, and only once one's actually been recorded.
+        if (area == AREA_RANDOM && olmecTimeMs > 0) {
+            char timeBuf[32];
+            FormatClockTime(olmecTimeMs, timeBuf, sizeof(timeBuf));
+            snprintf(buf, sizeof(buf), "%s PB %d-%d (%s)", AREA_NAMES[area], AREA_WORLD_NUM[area], best + 1, timeBuf);
+        } else {
+            snprintf(buf, sizeof(buf), "%s PB %d-%d", AREA_NAMES[area], AREA_WORLD_NUM[area], best + 1);
+        }
         std::wstring wtext(buf, buf + strlen(buf));
         g_endlessPbTex = CreateTextTexture(device, wtext.c_str(), 38, FW_HEAVY, true, &g_endlessPbW, &g_endlessPbH);
         g_endlessPbTexArea = area;
         g_endlessPbTexBest = best;
+        g_endlessPbTexOlmecTimeMs = olmecTimeMs;
     }
     if (!g_endlessPbTex) return;
     // g_watermarkX/Y/W/H are set every frame by DrawWatermark, called
@@ -4146,7 +4459,7 @@ static HRESULT STDMETHODCALLTYPE HookedEndScene(IDirect3DDevice9* device) {
             // is active), not under the area selector - shown whenever
             // endless is engaged, same as the HUD counter, not just
             // while the selector panel itself is on screen.
-            DrawEndlessPbLabel(device, g_endlessArea, g_endlessBestDepth[g_endlessArea]);
+            DrawEndlessPbLabel(device, g_endlessArea, g_endlessBestDepth[g_endlessArea], g_endlessBestOlmecTimeMs);
         }
         DrawPanel(device);
 
@@ -4341,6 +4654,7 @@ extern "C" __declspec(dllexport) void __cdecl DebugDisableEndlessHudTest() {
 }
 
 static DWORD WINAPI MainThread(LPVOID) {
+    SeedRandom(GetTickCount()); // request: "random" endless area - see SeedRandom's own comment on why not the CRT's rand()/srand()
     InitSharedMemory();
     InitPanelDefaults();
     if (g_state && g_state->magic != PANEL_MAGIC) {

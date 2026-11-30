@@ -85,23 +85,43 @@ MISSING_GAME_TICKS_TO_QUIT = 2  # 1s debounce (at the throttled process-check ca
 
 
 def _load_endless_pb():
-    """Best-depth-per-area from disk, or all zeros if missing/corrupt
-    (fresh install, or a user who deletes the save file - never a reason
-    to crash the whole controller)."""
+    """(Best-depth-per-area, best-Olmec-clear-time-ms) from disk, or
+    (all zeros, 0) if missing/corrupt (fresh install, or a user who
+    deletes the save file - never a reason to crash the whole
+    controller).
+
+    Request: "add a final time pb if olmec is beating ... saving the
+    final timer time to pb" - the save file grew a second field
+    (olmec_time_ms) alongside the plain depth list it used to be. A
+    bare list (the old format) still loads fine, just with
+    olmec_time_ms defaulting to 0 (no record), so existing users don't
+    lose their saved depth PBs on this update."""
     try:
         with open(PB_SAVE_PATH, "r", encoding="utf-8") as f:
-            values = json.load(f)
-        if isinstance(values, list) and len(values) == overlay_state.ENDLESS_AREA_COUNT:
-            return [int(v) for v in values]
+            data = json.load(f)
+        if isinstance(data, dict):
+            values = data.get("depth", [])
+            olmec_time_ms = int(data.get("olmec_time_ms") or 0)
+        else:
+            values = data
+            olmec_time_ms = 0
+        # Request: "add an extra area for endless mode called 'random'" -
+        # ENDLESS_AREA_COUNT grew from 5 to 6 for it; pad (never truncate)
+        # an older save file instead of requiring an exact length match,
+        # so existing users don't lose their saved PBs on this update.
+        if isinstance(values, list) and len(values) <= overlay_state.ENDLESS_AREA_COUNT:
+            values = [int(v) for v in values]
+            values += [0] * (overlay_state.ENDLESS_AREA_COUNT - len(values))
+            return values, olmec_time_ms
     except Exception:
         pass
-    return [0] * overlay_state.ENDLESS_AREA_COUNT
+    return [0] * overlay_state.ENDLESS_AREA_COUNT, 0
 
 
-def _save_endless_pb(values):
+def _save_endless_pb(values, olmec_time_ms):
     try:
         with open(PB_SAVE_PATH, "w", encoding="utf-8") as f:
-            json.dump(values, f)
+            json.dump({"depth": values, "olmec_time_ms": olmec_time_ms}, f)
     except Exception:
         pass  # best-effort - never block the controller on a disk write failing
 
@@ -143,7 +163,7 @@ class App:
         # _reconnect_and_apply) in case the DLL itself got reinjected and
         # lost its own in-memory best-depth array - see overlay_state.h's
         # own comment for the full seed/publish scheme.
-        self._endless_pb = _load_endless_pb()
+        self._endless_pb, self._endless_olmec_time_ms = _load_endless_pb()
 
         self._stop = threading.Event()
         self._reconnect_and_apply()
@@ -169,6 +189,7 @@ class App:
             except Exception:
                 pass  # watermark/panel are best-effort - never block shop forcing on them
             self.panel_state.set_endless_best_depth_seed(self._endless_pb)
+            self.panel_state.set_endless_best_olmec_time_ms_seed(self._endless_olmec_time_ms)
         except SystemExit:
             self.pm = None
         except Exception:
@@ -220,9 +241,18 @@ class App:
             # value would silently wipe a real saved record back to 0.
             current = self.panel_state.get_endless_best_depth()
             merged = [max(c, s) for c, s in zip(current, self._endless_pb)]
-            if merged != self._endless_pb:
+            # Request: "add a final time pb if olmec is beating ...
+            # saving the final timer time to pb" - lower is better here
+            # (a real fastest-time PB), unlike depth above, and 0 means
+            # "no record yet" on either side, so it's excluded from the
+            # min() rather than always winning.
+            current_olmec_time_ms = self.panel_state.get_endless_best_olmec_time_ms()
+            candidates = [t for t in (current_olmec_time_ms, self._endless_olmec_time_ms) if t > 0]
+            merged_olmec_time_ms = min(candidates) if candidates else 0
+            if merged != self._endless_pb or merged_olmec_time_ms != self._endless_olmec_time_ms:
                 self._endless_pb = merged
-                _save_endless_pb(merged)
+                self._endless_olmec_time_ms = merged_olmec_time_ms
+                _save_endless_pb(merged, merged_olmec_time_ms)
 
             pid = find_pid()
             if pid is None:

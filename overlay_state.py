@@ -17,7 +17,7 @@ PANEL_MAGIC = 0x53484D31
 VARIANT_COUNT = 2
 ITEMS_PER_VARIANT = 4
 ITEM_NAME_LEN = 16
-ENDLESS_AREA_COUNT = 5  # must match overlay_state.h's own ENDLESS_AREA_COUNT
+ENDLESS_AREA_COUNT = 6  # must match overlay_state.h's own ENDLESS_AREA_COUNT
 
 
 class PanelState(ctypes.Structure):
@@ -32,6 +32,8 @@ class PanelState(ctypes.Structure):
         ("debug_last_spawn_result", ctypes.c_int32),
         ("endless_best_depth_seed", ctypes.c_int32 * ENDLESS_AREA_COUNT),
         ("endless_best_depth", ctypes.c_int32 * ENDLESS_AREA_COUNT),
+        ("endless_best_olmec_time_ms_seed", ctypes.c_int64),
+        ("endless_best_olmec_time_ms", ctypes.c_int64),
     ]
 
 
@@ -78,3 +80,13 @@ class PanelStateReader:
         """Current live best-depth-per-area, as published by the DLL
         (already merged with whatever seed was last set)."""
         return list(self._state.endless_best_depth)
+
+    def set_endless_best_olmec_time_ms_seed(self, value):
+        """Same one-way seed scheme as set_endless_best_depth_seed, for
+        the fastest-Olmec-clear time (ms). 0 means no record yet."""
+        self._state.endless_best_olmec_time_ms_seed = value
+
+    def get_endless_best_olmec_time_ms(self):
+        """Current live best Olmec-clear time (ms), as published by the
+        DLL. 0 means no record yet."""
+        return self._state.endless_best_olmec_time_ms

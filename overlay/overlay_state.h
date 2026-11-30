@@ -26,10 +26,10 @@ static const char* ITEM_NAMES[] = {
 };
 #define ITEM_COUNT 7
 
-// Must match overlay.cpp's own AREA_COUNT enum value (5 areas: Dwelling/
-// Jungle/Ice Caves/Temple/Hell) - kept as a separate macro here since
-// this header doesn't share overlay.cpp's AreaType enum.
-#define ENDLESS_AREA_COUNT 5
+// Must match overlay.cpp's own AREA_COUNT enum value (6 areas: Dwelling/
+// Jungle/Ice Caves/Temple/Hell/Random) - kept as a separate macro here
+// since this header doesn't share overlay.cpp's AreaType enum.
+#define ENDLESS_AREA_COUNT 6
 
 #pragma pack(push, 1)
 struct PanelState {
@@ -53,5 +53,17 @@ struct PanelState {
     // set), and the controller persists that to disk on change.
     int32_t endless_best_depth_seed[ENDLESS_AREA_COUNT];
     int32_t endless_best_depth[ENDLESS_AREA_COUNT];
+    // Request: "add a final time pb if olmec is beating, making the PB
+    // 7-99. and saving the final timer time to pb" - same seed/live
+    // one-way-merge scheme as endless_best_depth above, but for the real
+    // in-game clock (globalState+0x445940/+0x445944/+0x445948 - minutes/
+    // seconds/fractional-ms, same fields pb_tracker's own game_reader.py
+    // already reads) at the moment Olmec is actually beaten at depth 99.
+    // Milliseconds; 0 means "no record yet" (an actual 0ms clear is not
+    // physically possible). Lower is better (a real PB, fastest-time
+    // sense), so the merge is min(), not max() - everything else here
+    // uses max() because depth only ever climbs.
+    int64_t endless_best_olmec_time_ms_seed;
+    int64_t endless_best_olmec_time_ms;
 };
 #pragma pack(pop)
