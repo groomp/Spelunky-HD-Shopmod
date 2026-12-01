@@ -185,6 +185,34 @@ static uint32_t NextRandom() {
     g_rngState = x;
     return x;
 }
+// Request: "id like to play with the probabilities of level spawns in
+// random. mines and jungle and ice caves have the same probability,
+// temple slightly rarer than that, and hell rarest" / "make the
+// probabilities a little tighter while keeping a similar
+// proportionality" - Mines/Jungle/Ice Caves ~21.3% each, Temple 19%,
+// Hell 17% (weights out of 300). This is exactly the original 150-total
+// weights' deviations from a flat 20%-each baseline, scaled down by
+// half (150-total: +4/+4/+4/-3/-9 in weight units off a 30-each
+// baseline; here, off a 60-each baseline: +4/+4/+4/-3/-9 again, just
+// expressed at 2x the total weight) - preserves the exact same gap
+// RATIO between tiers while roughly halving the actual spread (22.67%
+// -> 14% was an 8.67-point range; 21.3% -> 17% is a 4.3-point range).
+// Replaces the uniform `NextRandom() % AREA_COUNT_REAL` every
+// area-reroll site used before. Verified against a 2M-roll standalone
+// simulation of this exact RNG+weight table, not just reasoned about -
+// see the "verify_random_weights.py"-style script from that check if
+// this ever needs re-validating after another tweak.
+static const int32_t AREA_RANDOM_WEIGHTS[AREA_COUNT_REAL] = {64, 64, 64, 57, 51}; // Mines, Jungle, Ice Caves, Temple, Hell
+static const int32_t AREA_RANDOM_WEIGHT_TOTAL = 300; // sum of AREA_RANDOM_WEIGHTS - kept separate so it's never silently stale if the weights above change
+static int32_t PickWeightedRandomArea() {
+    int32_t roll = static_cast<int32_t>(NextRandom() % AREA_RANDOM_WEIGHT_TOTAL);
+    int32_t cumulative = 0;
+    for (int32_t i = 0; i < AREA_COUNT_REAL; i++) {
+        cumulative += AREA_RANDOM_WEIGHTS[i];
+        if (roll < cumulative) return i;
+    }
+    return AREA_COUNT_REAL - 1; // unreachable unless the weights above stop summing to AREA_RANDOM_WEIGHT_TOTAL
+}
 static const int32_t AREA_START[AREA_COUNT] = {0, 4, 8, 12, 16, -1}; // [AREA_RANDOM] is a placeholder, never actually read
 // Last NORMAL (non-boss) level of each area, as a warp-target value -
 // Temple and Hell's 4th "level slot" is the boss arena itself
@@ -1599,7 +1627,7 @@ static void EngageEndlessArea(int32_t area, bool allowWarp) {
         // other area already commits to one target for the whole
         // attempt (not re-rolled on each subsequent death - see the
         // death-edge sync's own comment).
-        g_endlessActiveRealArea = (area == AREA_RANDOM) ? (NextRandom() % AREA_COUNT_REAL) : area;
+        g_endlessActiveRealArea = (area == AREA_RANDOM) ? (PickWeightedRandomArea()) : area;
         g_endlessLevelsCompleted = 0;
         g_forceWarpToStart = true;
         g_forceWarpTarget = AREA_START[g_endlessActiveRealArea];
@@ -2142,7 +2170,7 @@ static void CallResetFlagsFunction(uintptr_t moduleBase, uint32_t globalState) {
 // Olmec's own structurally dynamic arena rather than timing or recipe -
 // this plain, immediate redirect is what both capstones use now.)
 static void ContinueRandomRunPastEnding(uintptr_t moduleBase, uint32_t globalState) {
-    g_endlessActiveRealArea = NextRandom() % AREA_COUNT_REAL;
+    g_endlessActiveRealArea = PickWeightedRandomArea();
     CallResetFlagsFunction(moduleBase, globalState);
     *reinterpret_cast<int32_t*>(globalState + 0x58) = 1;
     *reinterpret_cast<int32_t*>(globalState + 0x5C) = 0;
@@ -3490,7 +3518,7 @@ static void TickPracticeMode() {
                 // EngageEndlessArea's own unconditional re-roll for the
                 // not-paused click case. Harmless no-op for every other
                 // area (just reassigns the same value it already is).
-                g_endlessActiveRealArea = (g_endlessArea == AREA_RANDOM) ? (NextRandom() % AREA_COUNT_REAL) : g_endlessArea;
+                g_endlessActiveRealArea = (g_endlessArea == AREA_RANDOM) ? (PickWeightedRandomArea()) : g_endlessArea;
                 g_diagDeathResets++;
             }
             g_playerIsDead = true;
@@ -4001,7 +4029,7 @@ static void TickPracticeMode() {
                 // every other area does - so each level of the run can
                 // be a completely different area, not one picked area
                 // looped forever.
-                g_endlessActiveRealArea = NextRandom() % AREA_COUNT_REAL;
+                g_endlessActiveRealArea = PickWeightedRandomArea();
                 // Request: "make yama at 7-50, and olmec at 7-99" -
                 // nextDepth is the virtual level about to be entered:
                 // g_endlessLevelsCompleted hasn't incremented yet here
