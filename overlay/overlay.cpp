@@ -4023,32 +4023,56 @@ static void TickPracticeMode() {
             // latter can be AREA_RANDOM, which has no real AREA_END/
             // AREA_START entry (see g_endlessActiveRealArea's own comment).
             if (g_endlessActiveArea == AREA_RANDOM) {
-                // Request: "not every attempt, every level" - Random
-                // re-rolls a fresh real area on EVERY door exit, not just
-                // when looping back at the end of a 4-level stretch like
-                // every other area does - so each level of the run can
-                // be a completely different area, not one picked area
-                // looped forever.
-                g_endlessActiveRealArea = PickWeightedRandomArea();
-                // Request: "make yama at 7-50, and olmec at 7-99" -
-                // nextDepth is the virtual level about to be entered:
-                // g_endlessLevelsCompleted hasn't incremented yet here
-                // (see its own comment/the increment just below), and
-                // the display convention is levelsCompleted+1, so the
-                // CURRENT level (being exited right now) reads
-                // g_endlessLevelsCompleted+1 and the NEXT one is one
-                // past that. A real boss clear (either capstone) never
-                // reaches this door-exit path at all - see the
-                // screenState==18 watch in TickPracticeMode - so this
-                // only ever needs to pick what's coming up next, never
-                // react to having just cleared one.
+                // Request: "i dont want x-1 to x-4 per area. i [want]
+                // every level to be random. for example like this, 7-1
+                // jungle, 7-2 hell 7-3 mines, 7-4 ice caves etc..." -
+                // SUPERSEDES the "loop one rolled area for a 4-level
+                // block" design entirely: every single level still
+                // rerolls a brand new area (back to this mod's original
+                // per-exit reroll cadence), but which SUB-LEVEL of that
+                // area it lands on now cycles with depth (7-1=that
+                // area's x-1, 7-2=a DIFFERENT area's x-2, 7-3=a third
+                // area's x-3, 7-4=a fourth area's x-4, 7-5=x-1 again) -
+                // instead of always landing on x-1 like the original
+                // per-exit-reroll design did.
+                //
+                // nextDepth is the virtual level about to be entered (see
+                // its own derivation below); slotInBlock is its position
+                // in the fixed depth%4 cycle, 0-indexed (0=x-1, 3=x-4).
                 int32_t nextDepth = g_endlessLevelsCompleted + 2;
                 if (nextDepth == RANDOM_YAMA_DEPTH) {
                     *reinterpret_cast<int32_t*>(globalState + 0x4405D4) = YAMA_LEVEL;
                 } else if (nextDepth == RANDOM_OLMEC_DEPTH) {
                     *reinterpret_cast<int32_t*>(globalState + 0x4405D4) = OLMEC_LEVEL;
                 } else {
-                    *reinterpret_cast<int32_t*>(globalState + 0x4405D4) = AREA_START[g_endlessActiveRealArea];
+                    int32_t slotInBlock = (nextDepth - 1) % 4;
+                    g_endlessActiveRealArea = PickWeightedRandomArea();
+                    if (slotInBlock == 3 &&
+                        (g_endlessActiveRealArea == AREA_TEMPLE || g_endlessActiveRealArea == AREA_HELL)) {
+                        // Request: "cant we just have it where temple and
+                        // hell are on x-4s but they skip the boss?" then
+                        // "change that to x-2 instead of x-1" - Temple/
+                        // Hell have no real, non-boss x-4 (their own 4th
+                        // level slot IS Olmec/Yama - see AREA_END's own
+                        // comment), so this roll substitutes their own
+                        // x-2 instead. Picked here rather than rerolling
+                        // a DIFFERENT area, which would quietly suppress
+                        // Temple/Hell's designed odds at this one slot -
+                        // every slot's area weights stay exactly as
+                        // designed; this roll just happens to land on
+                        // x-2 of Temple/Hell rather than a real x-4.
+                        *reinterpret_cast<int32_t*>(globalState + 0x4405D4) = AREA_START[g_endlessActiveRealArea] + 1;
+                    } else {
+                        // Direct warp-target arithmetic (not "leave it
+                        // untouched, let the natural advance continue" -
+                        // that only works for STAYING in the same area
+                        // across consecutive exits, which this design no
+                        // longer does) - AREA_START[area]+slotInBlock is
+                        // exactly that area's own x-(slotInBlock+1),
+                        // confirmed by the same convention AREA_START/
+                        // AREA_END themselves already use.
+                        *reinterpret_cast<int32_t*>(globalState + 0x4405D4) = AREA_START[g_endlessActiveRealArea] + slotInBlock;
+                    }
                 }
             } else if (exitingLevel == AREA_END[g_endlessActiveRealArea] + 1) {
                 // Just cleared the area's own last level - the inner call
