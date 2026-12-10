@@ -42,6 +42,7 @@ ITEM_CLASS = {
     "royal_jelly": 524, "idol": 525, "kapala": 526, "udjat_eye": 527,
     "ankh": 528, "hedjet": 529, "sceptre": 530, "book_of_the_dead": 531,
     "vlads_cape": 532, "vlads_amulet": 533,
+    "mystery_box": 0xF8,  # 248 - the wrapped-present prop itself, not a 500+ real item
 }
 
 MEM_COMMIT = 0x1000

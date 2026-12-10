@@ -1,0 +1,193 @@
+<title>Combo Tally</title>
+<style>
+  /* layout: four stacked rows, icons left, count right, transparent ground for OBS compositing */
+  :root {
+    --ink: #ffffff;
+    --shadow: rgba(0,0,0,0.85);
+    --divider: rgba(255,255,255,0.14);
+    --reset-ink: rgba(255,255,255,0.35);
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    height: 100%;
+    margin: 0;
+    background: transparent;
+  }
+  body {
+    display: flex;
+    align-items: flex-start;
+    justify-content: flex-start;
+    padding: 20px max(20px, env(safe-area-inset-right, 0px)) 20px max(20px, env(safe-area-inset-left, 0px));
+    font-family: "Space Grotesk", "Segoe UI", sans-serif;
+  }
+
+  .board {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    transition: background 0.15s ease;
+  }
+  .row:hover {
+    background: rgba(255,255,255,0.06);
+  }
+  .row:active {
+    background: rgba(255,255,255,0.12);
+  }
+  .row + .row {
+    border-top: 1px solid var(--divider);
+  }
+
+  .icons {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .icons img {
+    width: 40px;
+    height: 40px;
+    object-fit: contain;
+    filter: drop-shadow(0 0 3px var(--shadow)) drop-shadow(0 2px 2px var(--shadow));
+    display: block;
+  }
+
+  .colon {
+    font-size: 26px;
+    font-weight: 700;
+    color: var(--ink);
+    text-shadow: 0 0 4px var(--shadow), 0 2px 2px var(--shadow);
+    line-height: 1;
+  }
+
+  .count {
+    font-size: 30px;
+    font-weight: 700;
+    color: var(--ink);
+    text-shadow: 0 0 4px var(--shadow), 0 2px 2px var(--shadow);
+    font-variant-numeric: tabular-nums;
+    min-width: 1.2ch;
+    line-height: 1;
+  }
+
+  .hint {
+    margin-top: 10px;
+    font-size: 11px;
+    color: var(--reset-ink);
+    text-shadow: 0 1px 2px var(--shadow);
+    letter-spacing: 0.02em;
+  }
+</style>
+
+<div class="board" id="board">
+  <div class="row" data-key="teleporter">
+    <div class="icons"><img src="teleporter.png" alt="Teleporter"></div>
+    <span class="colon">:</span>
+    <span class="count">0</span>
+  </div>
+  <div class="row" data-key="teleporter_compass">
+    <div class="icons">
+      <img src="teleporter.png" alt="Teleporter">
+      <img src="compass.png" alt="Compass">
+    </div>
+    <span class="colon">:</span>
+    <span class="count">0</span>
+  </div>
+  <div class="row" data-key="jetpack_teleporter">
+    <div class="icons">
+      <img src="jetpack.png" alt="Jetpack">
+      <img src="teleporter.png" alt="Teleporter">
+    </div>
+    <span class="colon">:</span>
+    <span class="count">0</span>
+  </div>
+  <div class="row" data-key="jetpack_teleporter_compass">
+    <div class="icons">
+      <img src="jetpack.png" alt="Jetpack">
+      <img src="teleporter.png" alt="Teleporter">
+      <img src="compass.png" alt="Compass">
+    </div>
+    <span class="colon">:</span>
+    <span class="count">0</span>
+  </div>
+</div>
+<div class="hint">click row: +1 &nbsp; right-click: -1 &nbsp; double-click board: reset all</div>
+
+<script>
+(function () {
+  var STORAGE_KEY = "comboTallyCounts";
+  var rows = Array.prototype.slice.call(document.querySelectorAll(".row"));
+  var board = document.getElementById("board");
+
+  function loadCounts() {
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return {};
+      var parsed = JSON.parse(raw);
+      return (parsed && typeof parsed === "object") ? parsed : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function saveCounts(counts) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(counts));
+    } catch (e) {
+      // private window / blocked storage - counts just won't persist across reloads
+    }
+  }
+
+  var counts = loadCounts();
+
+  function render(key) {
+    var row = rows.filter(function (r) { return r.dataset.key === key; })[0];
+    if (!row) return;
+    var value = counts[key] || 0;
+    row.querySelector(".count").textContent = value;
+  }
+
+  function renderAll() {
+    rows.forEach(function (r) { render(r.dataset.key); });
+  }
+
+  function bump(key, delta) {
+    var next = (counts[key] || 0) + delta;
+    if (next < 0) next = 0;
+    counts[key] = next;
+    saveCounts(counts);
+    render(key);
+  }
+
+  rows.forEach(function (row) {
+    var key = row.dataset.key;
+    row.addEventListener("click", function () {
+      bump(key, 1);
+    });
+    row.addEventListener("contextmenu", function (e) {
+      e.preventDefault();
+      bump(key, -1);
+    });
+  });
+
+  board.addEventListener("dblclick", function (e) {
+    e.stopPropagation();
+    rows.forEach(function (r) { counts[r.dataset.key] = 0; });
+    saveCounts(counts);
+    renderAll();
+  });
+
+  renderAll();
+})();
+</script>

@@ -82,6 +82,37 @@ enum PanelMode {
     MODE_COUNT = 3,
 };
 static PanelMode g_mode = MODE_SHOP;
+
+// "F3 (or Insert) to hide the UI". Gates every visible element WE add
+// (watermark text/arrows, panel, endless HUD/PB label, death-screen hint) -
+// see HookedEndScene's draw order. Does NOT gate InstallMoneyHudXHook: that
+// one is the whole point of the anti-cheat money-shift trick (see its
+// own comment) and has to keep running even with everything else hidden -
+// it's also a one-time code patch rather than a per-frame draw, so there's
+// nothing to gate per-frame anyway.
+static bool g_uiHidden = false;
+
+// Toggled by polling GetAsyncKeyState every frame (see TickUiHiddenHotkey,
+// called from HookedEndScene) instead of hooking WM_KEYDOWN in
+// HookedWndProc - confirmed live that a WM_KEYDOWN hook never fires for
+// this game at all ("F3 does nothing in any mode"), same underlying
+// cause already documented on HookedWndProc itself for gamepad input:
+// this engine reads its own keyboard state directly too (DirectInput-
+// style), not through the Win32 message queue, so window messages for
+// key presses just never arrive here regardless of focus/subclassing.
+// GetAsyncKeyState queries the global keyboard state directly, sidestepping
+// window-message routing (and focus) entirely.
+static bool g_f3PrevDown = false;
+static bool g_insertPrevDown = false;
+static void TickUiHiddenHotkey() {
+    bool f3Down = (GetAsyncKeyState(VK_F3) & 0x8000) != 0;
+    bool insertDown = (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
+    if ((f3Down && !g_f3PrevDown) || (insertDown && !g_insertPrevDown)) {
+        g_uiHidden = !g_uiHidden;
+    }
+    g_f3PrevDown = f3Down;
+    g_insertPrevDown = insertDown;
+}
 static const char* ShopModeWatermarkText() {
     switch (g_mode) {
         case MODE_PRACTICE: return "Practice Mode";
@@ -202,7 +233,11 @@ static uint32_t NextRandom() {
 // simulation of this exact RNG+weight table, not just reasoned about -
 // see the "verify_random_weights.py"-style script from that check if
 // this ever needs re-validating after another tweak.
-static const int32_t AREA_RANDOM_WEIGHTS[AREA_COUNT_REAL] = {64, 64, 64, 57, 51}; // Mines, Jungle, Ice Caves, Temple, Hell
+// Was {64, 64, 64, 57, 51} / 300 (21.3/21.3/21.3/19/17%). Request: "lower
+// the hell odds by 3%" -> Hell 17% - 3% = 14%; the other 4 areas scale up
+// to fill the freed 3%, keeping the same shape (Mines=Jungle=Ice Caves,
+// Temple slightly rarer) at clean round percentages: 22/22/22/20/14%.
+static const int32_t AREA_RANDOM_WEIGHTS[AREA_COUNT_REAL] = {66, 66, 66, 60, 42}; // Mines, Jungle, Ice Caves, Temple, Hell
 static const int32_t AREA_RANDOM_WEIGHT_TOTAL = 300; // sum of AREA_RANDOM_WEIGHTS - kept separate so it's never silently stale if the weights above change
 static int32_t PickWeightedRandomArea() {
     int32_t roll = static_cast<int32_t>(NextRandom() % AREA_RANDOM_WEIGHT_TOTAL);
@@ -212,6 +247,73 @@ static int32_t PickWeightedRandomArea() {
         if (roll < cumulative) return i;
     }
     return AREA_COUNT_REAL - 1; // unreachable unless the weights above stop summing to AREA_RANDOM_WEIGHT_TOTAL
+}
+// Request: "do you know how to force level flags types such as specs
+// does... For jungles, i want to be able to force black market, haunted
+// castle, and worm. for ice caves, i want to force mothership and worm.
+// for mines, flooded mines, and for temple - city of gold... implement
+// this as a low chance" - offsets confirmed via
+// tools/decompile_wanted_level.log (cross-checked by name against
+// SpecsHD's own "Level Flags" panel labels). These are read DURING the
+// level-generation pass itself (confirmed via decompile of
+// FUN_004dd760's room-layout body), same timing class as the shop_type/
+// level-number overrides already written at this same call site, so
+// they're set at the same point.
+static const uintptr_t FLAG_FLOODED_MINES = 0x4405F3;  // Mines variant
+static const uintptr_t FLAG_HAUNTED_CASTLE = 0x4405F7; // Jungle variant
+static const uintptr_t FLAG_BLACK_MARKET = 0x4405FF;   // Jungle variant
+static const uintptr_t FLAG_MOTHERSHIP = 0x440602;     // Ice Caves variant
+static const uintptr_t FLAG_CITY_OF_GOLD = 0x440604;   // Temple variant
+static const uintptr_t FLAG_WORM = 0x440606;           // Jungle OR Ice Caves variant
+static void MaybeForceLevelVariant(int32_t area, uint32_t globalState) {
+    // Clear every variant flag first - nothing else in the normal level-
+    // transition recipe (CallResetFlagsFunction resets an unrelated
+    // per-player array, not these) is known to clear these, so a flag
+    // set on one level could otherwise silently carry over into the next.
+    *reinterpret_cast<uint8_t*>(globalState + FLAG_FLOODED_MINES) = 0;
+    *reinterpret_cast<uint8_t*>(globalState + FLAG_HAUNTED_CASTLE) = 0;
+    *reinterpret_cast<uint8_t*>(globalState + FLAG_BLACK_MARKET) = 0;
+    *reinterpret_cast<uint8_t*>(globalState + FLAG_MOTHERSHIP) = 0;
+    *reinterpret_cast<uint8_t*>(globalState + FLAG_CITY_OF_GOLD) = 0;
+    *reinterpret_cast<uint8_t*>(globalState + FLAG_WORM) = 0;
+
+    // Resolution 2200 (not 100) - Jungle's area weight is 22%, and
+    // "1.5% black market" means 1.5% OVERALL (area% * within-area%),
+    // needing an exact within-Jungle chance of 1.5/22 = 3/44 = 150/2200 -
+    // not expressible as a whole percent of 100.
+    uint32_t roll = NextRandom() % 2200;
+    if (area == AREA_JUNGLE) {
+        // Overall odds (area 22% * these): black market 1.5%, worm 3.3%, castle 2.2%.
+        // Request: "bump worm in jungle to 15%" (within-Jungle, same
+        // convention as worm/mothership below - black market untouched).
+        if (roll < 150) { // 150/2200 = 3/44 -> 22% * 3/44 = 1.5% overall
+            *reinterpret_cast<uint8_t*>(globalState + FLAG_BLACK_MARKET) = 1;
+        } else if (roll < 480) { // +330/2200 = 15%
+            *reinterpret_cast<uint8_t*>(globalState + FLAG_WORM) = 1;
+        } else if (roll < 700) { // +220/2200 = 10%
+            *reinterpret_cast<uint8_t*>(globalState + FLAG_HAUNTED_CASTLE) = 1;
+        }
+    } else if (area == AREA_ICE_CAVES) {
+        // Production (ACTIVE NOW): "15% chance it becomes a worm variant,
+        // 15% chance it becomes a mothership" (70% plain). Request: "bump
+        // worm and mothership to 15% each" (up from 10% each).
+        if (roll < 330) { // 15%
+            *reinterpret_cast<uint8_t*>(globalState + FLAG_WORM) = 1;
+        } else if (roll < 660) { // +15%
+            *reinterpret_cast<uint8_t*>(globalState + FLAG_MOTHERSHIP) = 1;
+        }
+    } else if (area == AREA_TEMPLE) {
+        // Production (ACTIVE NOW): "20% chance a city of gold variant" (80% plain).
+        if (roll < 440) { // 20%
+            *reinterpret_cast<uint8_t*>(globalState + FLAG_CITY_OF_GOLD) = 1;
+        }
+    } else if (area == AREA_MINES) {
+        // Production (ACTIVE NOW): "10% chance flooded mines" (90% plain).
+        if (roll < 220) { // 10%
+            *reinterpret_cast<uint8_t*>(globalState + FLAG_FLOODED_MINES) = 1;
+        }
+    }
+    // AREA_HELL: no variant requested - flags just stay cleared above.
 }
 static const int32_t AREA_START[AREA_COUNT] = {0, 4, 8, 12, 16, -1}; // [AREA_RANDOM] is a placeholder, never actually read
 // Last NORMAL (non-boss) level of each area, as a warp-target value -
@@ -823,6 +925,122 @@ static void DrawWatermark(IDirect3DDevice9* device) {
     }
 }
 
+// Anti-cheat money watermark - NOT a mod-drawn overlay (an earlier,
+// wrong attempt covered the real digits with a black box and redrew our
+// own font over them - rejected per "i want to use the vanilla game UI
+// just shifted", and rightly so: a different font is the opposite of
+// sneaky). This instead patches the REAL game code that draws the gold
+// counter, so the vanilla rendering itself just lands further right -
+// pixel-identical to normal, just offset.
+//
+// Found via Ghidra: FUN_004b5a80 (the money/timer HUD draw routine,
+// confirmed live by cross-referencing every function touching the money
+// field at globalState+0x44592c) ends with the text already formatted
+// (__itow_s) and about to be drawn:
+//   004b5ca7: FLD dword ptr [0x00535b28]   <- native X position
+//   004b5cad: MOV EDI,ESI
+//   004b5caf: FSTP dword ptr [ESP]         <- stored as FUN_004ebd90's X arg
+//   004b5cb3: CALL FUN_004ebd90            <- the actual draw call
+// _DAT_00535b28 is a SHARED layout constant (confirmed 23 other call
+// sites across the HUD all reference the same address for their own,
+// unrelated X positions) - patching that data value directly would shift
+// every one of them, not just the money counter. Patching the CODE at
+// this one call site instead (steal the 6-byte FLD, replay it then add
+// our own shift, jump back) only affects this exact draw.
+static bool g_moneyHudXHookInstalled = false;
+// Calibrated empirically via a live-tune hotkey (since this axis' units
+// are NOT 1:1 with backbuffer pixels - 50 or even 500 units reads very
+// differently on screen than you'd expect from a "pixels" name). 1.0f is
+// the smallest nonzero step and was already enough to be visible as a
+// deliberate shift without looking broken.
+static float g_moneyHudXShift = 1.0f;
+
+// _DAT_00535b28 as seen in Ghidra is an absolute VA under the default
+// 0x00400000 preferred image base. The live process is ASLR-relocated
+// (confirmed via scratchpad_money_hook.log: live bytes were 28 5B EC 00,
+// i.e. runtime address 0x00EC5B28, not 0x00535B28 - same delta the loader
+// applies to every other absolute reference, same as how
+// GLOBAL_STATE_STATIC_OFFSET/DEVICE_PTR_OFFSET elsewhere in this file are
+// stored as RVAs-from-0x400000 and rebuilt via moduleBase + offset, not as
+// raw Ghidra literals). Must do the same here instead of hardcoding the
+// Ghidra VA directly.
+static const uintptr_t MONEY_HUD_DATA_RVA = 0x00535b28 - 0x00400000;
+
+static void RestoreMoneyHudXHook(uintptr_t moduleBase) {
+    if (!g_moneyHudXHookInstalled) return;
+    g_moneyHudXHookInstalled = false;
+    uint8_t expected[6] = {0xD9, 0x05, 0, 0, 0, 0};
+    { uint32_t a = static_cast<uint32_t>(moduleBase + MONEY_HUD_DATA_RVA); memcpy(expected + 2, &a, 4); }
+    uint8_t* hookAddr = reinterpret_cast<uint8_t*>(moduleBase + 0xB5CA7);
+    DWORD oldProtect;
+    if (VirtualProtect(hookAddr, 6, PAGE_EXECUTE_READWRITE, &oldProtect)) {
+        memcpy(hookAddr, expected, 6);
+        DWORD unused;
+        VirtualProtect(hookAddr, 6, oldProtect, &unused);
+    }
+}
+
+static void InstallMoneyHudXHook(uintptr_t moduleBase) {
+    if (g_moneyHudXHookInstalled) return;
+    g_moneyHudXHookInstalled = true;
+
+    const uintptr_t HOOK_RVA = 0xB5CA7;
+    const uintptr_t RESUME_RVA = 0xB5CAD; // hook + 6 (stolen instruction length)
+    uint8_t* hookAddr = reinterpret_cast<uint8_t*>(moduleBase + HOOK_RVA);
+    uintptr_t resumeAddr = moduleBase + RESUME_RVA;
+    uint32_t dataAddr = static_cast<uint32_t>(moduleBase + MONEY_HUD_DATA_RVA);
+
+    uint8_t expected[6] = {0xD9, 0x05, 0, 0, 0, 0};
+    memcpy(expected + 2, &dataAddr, 4);
+    if (memcmp(hookAddr, expected, 6) != 0) {
+        g_moneyHudXHookInstalled = false;
+        FILE* f = fopen("C:\\Users\\spala\\Desktop\\Claude\\Autotrader\\shop_forcer\\scratchpad_money_hook.log", "a");
+        if (f) {
+            fprintf(f, "bail: bytes at %p were %02X %02X %02X %02X %02X %02X (expected D9 05 %02X %02X %02X %02X)\n",
+                    (void*)hookAddr, hookAddr[0], hookAddr[1], hookAddr[2], hookAddr[3], hookAddr[4], hookAddr[5],
+                    expected[2], expected[3], expected[4], expected[5]);
+            fclose(f);
+        }
+        return; // different game build than expected - bail out, don't risk corrupting unrelated code
+    }
+
+    void* cave = VirtualAlloc(nullptr, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!cave) {
+        g_moneyHudXHookInstalled = false;
+        return;
+    }
+    uint8_t* c = reinterpret_cast<uint8_t*>(cave);
+    int off = 0;
+
+    // FLD dword ptr [dataAddr] - replay the stolen instruction unchanged
+    c[off++] = 0xD9; c[off++] = 0x05;
+    { uint32_t a = dataAddr; memcpy(c + off, &a, 4); off += 4; }
+
+    // FADD dword ptr [&g_moneyHudXShift] - add our shift, still on the FPU stack
+    c[off++] = 0xD8; c[off++] = 0x05;
+    { uint32_t a = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(&g_moneyHudXShift)); memcpy(c + off, &a, 4); off += 4; }
+
+    // JMP resumeAddr
+    c[off] = 0xE9;
+    int32_t rel = static_cast<int32_t>(resumeAddr - (reinterpret_cast<uintptr_t>(c) + off + 5));
+    memcpy(c + off + 1, &rel, 4);
+    off += 5;
+
+    DWORD oldProtect;
+    if (VirtualProtect(hookAddr, 6, PAGE_EXECUTE_READWRITE, &oldProtect)) {
+        hookAddr[0] = 0xE9;
+        int32_t hookRel = static_cast<int32_t>(reinterpret_cast<uintptr_t>(cave) - (reinterpret_cast<uintptr_t>(hookAddr) + 5));
+        memcpy(hookAddr + 1, &hookRel, 4);
+        DWORD unused;
+        VirtualProtect(hookAddr, 6, oldProtect, &unused);
+        FILE* f = fopen("C:\\Users\\spala\\Desktop\\Claude\\Autotrader\\shop_forcer\\scratchpad_money_hook.log", "a");
+        if (f) {
+            fprintf(f, "installed: hookAddr=%p cave=%p shift=%.1f\n", (void*)hookAddr, cave, g_moneyHudXShift);
+            fclose(f);
+        }
+    }
+}
+
 // Reminder text shown only on the death/tally screen while boss-practice
 // OR endless mode is on, since the real buttons there ("Quick Restart" /
 // "Continue Adventure") now do something different from their normal
@@ -1001,10 +1219,16 @@ static void PushPanelState() {
 // Panel UI state and layout
 // ---------------------------------------------------------------------
 
-static const char* VARIANT_NAMES[VARIANT_COUNT] = {"Any% Shop", "No TP Any% Shop"};
+// Request: "add a third shop, exactly the same as shop 1 except with
+// gloves" - same jetpack/teleporter/compass core as "Any% Shop", with
+// bomb_box (the one slot not part of that core trio) swapped for
+// climbing_gloves.
+static const char* VARIANT_NAMES[VARIANT_COUNT] = {"Any% Shop", "No TP Any% Shop", "Gloves Any% Shop", "Mystery Box Shop"};
 static const char* VARIANT_DEFAULT_ITEMS[VARIANT_COUNT][ITEMS_PER_VARIANT] = {
     {"jetpack", "teleporter", "compass", "bomb_box"},
     {"jetpack", "bomb_box", "mattock", "compass"},
+    {"jetpack", "teleporter", "compass", "climbing_gloves"},
+    {"jetpack", "mystery_box", "bomb_box", "compass"},
 };
 static const char* CAPE_TOGGLE_PARTNER(const char* name) {
     if (strcmp(name, "jetpack") == 0) return "cape";
@@ -4047,6 +4271,7 @@ static void TickPracticeMode() {
                 } else {
                     int32_t slotInBlock = (nextDepth - 1) % 4;
                     g_endlessActiveRealArea = PickWeightedRandomArea();
+                    MaybeForceLevelVariant(g_endlessActiveRealArea, globalState);
                     if (slotInBlock == 3 &&
                         (g_endlessActiveRealArea == AREA_TEMPLE || g_endlessActiveRealArea == AREA_HELL)) {
                         // Request: "cant we just have it where temple and
@@ -4497,23 +4722,46 @@ static HRESULT STDMETHODCALLTYPE HookedEndScene(IDirect3DDevice9* device) {
     InstallCameraNullEntityFix(reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)));
     InstallEndlessHudDigitHooks(reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)));
     InstallBannerSuppressHook(reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)));
+    InstallMoneyHudXHook(reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)));
     TickPracticeMode(); // must run here, on the game's own thread - see its own comment
+    TickUiHiddenHotkey(); // same reasoning - polls every frame, not event-driven
     if (g_olmecFastForwarding || g_settleBlanking) {
         // Cover up this frame's fast-motion blur/post-warp settle drift
         // instead of showing it - the player should see black, then the
         // resolved state, not a sped-up jumble or a dizzying drift.
         DrawFullScreenBlackout(device);
     } else {
-        DrawWatermark(device);
-        DrawWatermarkArrows(device);
-        if (g_endlessMode) {
-            // Under the watermark text (reads "Endless Mode" while this
-            // is active), not under the area selector - shown whenever
-            // endless is engaged, same as the HUD counter, not just
-            // while the selector panel itself is on screen.
-            DrawEndlessPbLabel(device, g_endlessArea, g_endlessBestDepth[g_endlessArea], g_endlessBestOlmecTimeMs);
+        // Live screenshot comparison ("f3 does something weird to shadows")
+        // showed a real difference in cast shadows near the ladder between
+        // UI-hidden and UI-shown frames, present even before
+        // InstallMoneyHudXHook existed - so it's g_uiHidden skipping these
+        // draws entirely, not the money patch. Each Draw* below does its
+        // own CreateStateBlock(D3DSBT_ALL)/Apply() around itself, which
+        // ran EVERY frame unconditionally before g_uiHidden existed; fully
+        // skipping the calls also skips that capture/restore cycle, which
+        // the game's own shadow rendering may be incidentally depending on
+        // running every frame. This outer state block keeps that cycle
+        // running even while hidden, without actually drawing anything.
+        IDirect3DStateBlock9* uiStateBlock = nullptr;
+        device->CreateStateBlock(D3DSBT_ALL, &uiStateBlock);
+        if (!g_uiHidden) {
+            DrawWatermark(device);
+            DrawWatermarkArrows(device);
+            if (g_endlessMode) {
+                // Under the watermark text (reads "Endless Mode" while this
+                // is active), not under the area selector - shown whenever
+                // endless is engaged, same as the HUD counter, not just
+                // while the selector panel itself is on screen.
+                DrawEndlessPbLabel(device, g_endlessArea, g_endlessBestDepth[g_endlessArea], g_endlessBestOlmecTimeMs);
+            }
+            DrawPanel(device);
         }
-        DrawPanel(device);
+        if (uiStateBlock) {
+            uiStateBlock->Apply();
+            uiStateBlock->Release();
+        }
+        // The money HUD shift (InstallMoneyHudXHook, called above) is a
+        // code patch, not a per-frame draw - nothing to call here.
 
         // screenState==3 (the tally screen) shows after EVERY level
         // completion, not just death - confirmed live this was making
@@ -4534,11 +4782,11 @@ static HRESULT STDMETHODCALLTYPE HookedEndScene(IDirect3DDevice9* device) {
             }
         }
         if (g_olmecMode) {
-            if (isDeathScreen) {
+            if (isDeathScreen && !g_uiHidden) {
                 DrawDeathScreenHint(device, (g_bossTarget == YAMA_LEVEL) ? "Yama" : "Olmec");
             }
         } else if (g_endlessMode) {
-            if (ENDLESS_HUD_VISIBLE) DrawEndlessHud(device, g_endlessArea, g_endlessLevelsCompleted);
+            if (ENDLESS_HUD_VISIBLE && !g_uiHidden) DrawEndlessHud(device, g_endlessArea, g_endlessLevelsCompleted);
             // No death-screen hint here (unlike boss-practice mode) - per
             // explicit user request, endless mode's death screen should
             // show vanilla text only, not the Quick-Restart-target
@@ -4687,6 +4935,7 @@ extern "C" __declspec(dllexport) void __cdecl RestoreHook() {
     }
     RestoreEndlessHudDigitHooks(reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)));
     RestoreBannerSuppressHook(reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)));
+    RestoreMoneyHudXHook(reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)));
 }
 
 // Temporary debug hook for verifying the endless HUD digit patch without

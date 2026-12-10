@@ -13,7 +13,11 @@
 #define PANEL_SHM_NAME "ShopmodPanelSHM"
 #define PANEL_MAGIC 0x53484D31u // "1MHS" little-endian - sanity check only
 
-#define VARIANT_COUNT 2
+// Request: "add a third shop, exactly the same as shop 1 except with
+// gloves" - shop 3. Shop 4 ("no i want a new shop with an always wrapped
+// present including: jetpack, mystery box, bomb box, compass") added
+// mystery_box and bumped this to 4.
+#define VARIANT_COUNT 4
 #define ITEMS_PER_VARIANT 4
 #define ITEM_NAME_LEN 16
 
@@ -22,9 +26,9 @@
 // one occupies a slot at a time; vlads_cape likewise - a 10-rapid-click
 // easter egg on the jetpack/cape slot, see OnMouseDown).
 static const char* ITEM_NAMES[] = {
-    "jetpack", "teleporter", "compass", "bomb_box", "mattock", "cape", "vlads_cape",
+    "jetpack", "teleporter", "compass", "bomb_box", "mattock", "cape", "vlads_cape", "climbing_gloves", "mystery_box",
 };
-#define ITEM_COUNT 7
+#define ITEM_COUNT 9
 
 // Must match overlay.cpp's own AREA_COUNT enum value (6 areas: Dwelling/
 // Jungle/Ice Caves/Temple/Hell/Random) - kept as a separate macro here

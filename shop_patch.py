@@ -17,6 +17,7 @@ to the live, relocated process address via `delta`.
 
 import ctypes
 import ctypes.wintypes as w
+import random
 import struct
 
 import pefile
@@ -43,6 +44,8 @@ FORCE_UPTO_LEVEL = 2
 VARIANTS = {
     "Any% Shop": ["jetpack", "teleporter", "compass", "bomb_box"],
     "No TP Any% Shop": ["jetpack", "bomb_box", "mattock", "compass"],
+    "Gloves Any% Shop": ["jetpack", "teleporter", "compass", "climbing_gloves"],
+    "Mystery Box Shop": ["jetpack", "mystery_box", "bomb_box", "compass"],
 }
 
 # pool name -> ordered list of case-literal VA offsets (one per switch case)
@@ -73,6 +76,57 @@ DEDUP_FIXES = [
 ]
 
 MYSTERY_BOX_JNZ_OFFSET = 0x4CC5E6
+
+# Mystery Box Shop (request: "a new shop with an always wrapped present")
+# forces class 0xf8 (the wrapped-present prop) into a slot via the normal
+# apply_item_order literal path - safe/dedup-compatible, unlike redirecting
+# a case straight into the native box-spawn branch (see FUN_004cc0b0's own
+# dedup-probe loop, which needs every candidate case to set a real,
+# comparable item-id literal). The one gap: that native branch is also the
+# only place that rolls+writes the "what's inside" reveal field at
+# entity+0x148 (rand()%21+500, with 513->521/517->522 remaps - confirmed
+# live via Ghidra disassembly of 0x4cc613-0x4cc654) - a box spawned through
+# the normal path never gets that field set. Fixed up here instead, every
+# tick, by scanning for live 0xf8 entities with reveal==0 and rolling it
+# ourselves (request: "RANDOM" contents).
+MYSTERY_BOX_CLASS = 0xF8
+MYSTERY_BOX_REVEAL_OFFSET = 0x148
+ENTITY_LIST_OFFSET = 0x30      # global_state+0x30 -> entity_struct_offset (see scan_entities.py)
+ENTITY_COUNT_OFFSET = 0x7810   # entity_struct_offset+0x7810 -> active entity count
+ENTITY_TYPE_OFFSET = 0xC       # entity+0xC -> entity_type (etype)
+
+
+def fix_mystery_box_reveals(pm, base):
+    """Every forced Mystery Box prop (class 0xf8) spawned via the normal
+    apply_item_order path starts with an uninitialized reveal field -
+    give it one here, mirroring the native roll exactly."""
+    try:
+        global_state = pm.read_uint(base + GLOBAL_STATE_OFFSET)
+        entity_struct_offset = pm.read_uint(global_state + ENTITY_LIST_OFFSET)
+        num_active = pm.read_uint(entity_struct_offset + ENTITY_COUNT_OFFSET)
+        if num_active == 0 or num_active > 5000:
+            return
+        ptrs_raw = pm.read_bytes(entity_struct_offset, num_active * 4)
+    except Exception:
+        return
+    for i in range(num_active):
+        addr = int.from_bytes(ptrs_raw[i * 4:i * 4 + 4], "little")
+        if addr == 0:
+            continue
+        try:
+            etype = pm.read_int(addr + ENTITY_TYPE_OFFSET)
+            if etype != MYSTERY_BOX_CLASS:
+                continue
+            if pm.read_uint(addr + MYSTERY_BOX_REVEAL_OFFSET) != 0:
+                continue  # already rolled (by us, or by a native 1-in-20 box)
+            reveal = random.randint(0, 20) + 500
+            if reveal == 0x201:  # 513 -> cape, same remap the native roll uses
+                reveal = 0x209
+            elif reveal == 0x205:  # 517 -> jetpack, same remap the native roll uses
+                reveal = 0x20A
+            pm.write_uint(addr + MYSTERY_BOX_REVEAL_OFFSET, reveal)
+        except Exception:
+            continue
 
 # --- pool3/pool4/pool8 history: re-enabled 2026-11-21 after an earlier
 # bisection test had them disabled over a crash that turned out to be
@@ -568,5 +622,6 @@ def sync_to_level(pm, base, order):
         ensure_structural_fixes(pm, base)
         apply_item_order(pm, base, order)
         _revert_disabled_pools(pm, base)
+        fix_mystery_box_reveals(pm, base)
     else:
         restore_vanilla(pm, base)

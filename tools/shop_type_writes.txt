@@ -1,0 +1,84 @@
+INFO  Using log config file: jar:file:/C:/Users/spala/Desktop/Claude/Autotrader/shop_forcer/tools/ghidra_11.2.1_PUBLIC/Ghidra/Framework/Generic/lib/Generic.jar!/generic.log4j.xml (LoggingInitialization)  
+INFO  Using log file: C:\Users\spala\AppData\Roaming\ghidra\ghidra_11.2.1_PUBLIC\application.log (LoggingInitialization)  
+INFO  Loading user preferences: C:\Users\spala\AppData\Roaming\ghidra\ghidra_11.2.1_PUBLIC\preferences (Preferences)  
+INFO  Searching for classes... (ClassSearcher)  
+INFO  Class search complete (590 ms) (ClassSearcher)  
+INFO  Initializing SSL Context (SSLContextInitializer)  
+INFO  Initializing Random Number Generator... (SecureRandomFactory)  
+INFO  Random Number Generator initialization complete: SHA1PRNG (SecureRandomFactory)  
+INFO  Trust manager disabled, cacerts have not been set (ApplicationTrustManagerFactory)  
+INFO  Starting cache cleanup: C:\Users\spala\AppData\Local\ghidra\fscache2 (FileCacheMaintenanceDaemon)  
+INFO  Finished cache cleanup, estimated storage used: 0 (FileCacheMaintenanceDaemon)  
+INFO  Headless startup complete (2057 ms) (AnalyzeHeadless)  
+INFO  Class searcher loaded 57 extension points (18 false positives) (ClassSearcher)  
+INFO  HEADLESS Script Paths:
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\ghidra_11.2.1_PUBLIC\Ghidra\Processors\PIC\ghidra_scripts
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\ghidra_11.2.1_PUBLIC\Ghidra\Features\FunctionID\ghidra_scripts
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\ghidra_11.2.1_PUBLIC\Ghidra\Processors\8051\ghidra_scripts
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\ghidra_11.2.1_PUBLIC\Ghidra\Features\MicrosoftCodeAnalyzer\ghidra_scripts
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\ghidra_11.2.1_PUBLIC\Ghidra\Processors\DATA\ghidra_scripts
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\ghidra_11.2.1_PUBLIC\Ghidra\Features\Jython\ghidra_scripts
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\ghidra_11.2.1_PUBLIC\Ghidra\Features\WildcardAssembler\ghidra_scripts
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\ghidra_11.2.1_PUBLIC\Ghidra\Debug\Debugger-agent-frida\ghidra_scripts
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\ghidra_11.2.1_PUBLIC\Ghidra\Features\Base\ghidra_scripts
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\ghidra_11.2.1_PUBLIC\Ghidra\Features\SwiftDemangler\ghidra_scripts
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\ghidra_11.2.1_PUBLIC\Ghidra\Features\BytePatterns\ghidra_scripts
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\ghidra_11.2.1_PUBLIC\Ghidra\Processors\JVM\ghidra_scripts
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\ghidra_11.2.1_PUBLIC\Ghidra\Features\VersionTracking\ghidra_scripts
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\ghidra_11.2.1_PUBLIC\Ghidra\Features\PDB\ghidra_scripts
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\ghidra_11.2.1_PUBLIC\Ghidra\Debug\Debugger-agent-dbgmodel-traceloader\ghidra_scripts
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\ghidra_11.2.1_PUBLIC\Ghidra\Debug\Debugger-rmi-trace\ghidra_scripts
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\ghidra_11.2.1_PUBLIC\Ghidra\Features\Decompiler\ghidra_scripts
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\ghidra_11.2.1_PUBLIC\Ghidra\Features\BSim\ghidra_scripts
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\ghidra_11.2.1_PUBLIC\Ghidra\Features\FileFormats\ghidra_scripts
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\ghidra_11.2.1_PUBLIC\Ghidra\Debug\Debugger\ghidra_scripts
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\ghidra_11.2.1_PUBLIC\Ghidra\Features\GnuDemangler\ghidra_scripts
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\ghidra_11.2.1_PUBLIC\Ghidra\Processors\Atmel\ghidra_scripts
+    C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\ghidra_11.2.1_PUBLIC\Ghidra\Features\SystemEmulation\ghidra_scripts (HeadlessAnalyzer)  
+INFO  HEADLESS: execution starts (HeadlessAnalyzer)  
+INFO  Opening existing project: C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\ghidra_proj\SpelunkyProj (HeadlessAnalyzer)  
+INFO  Opening project: C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\ghidra_proj\SpelunkyProj (HeadlessProject)  
+INFO  REPORT: Processing project file: /Spelunky.exe (HeadlessAnalyzer)  
+INFO  SCRIPT: C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\find_shop_type_writes.py (HeadlessAnalyzer)  
+0046a1e1: MOV ECX,dword ptr [EAX + 0x17160]  (in FUN_004698e0 @ 004698e0)
+004bdbe0: MOV dword ptr [EDX + 0x17160],ESI  (in FUN_004bdb50 @ 004bdb50)
+004cd87b: MOV EAX,dword ptr [EBP + 0x17160]  (in FUN_004cd470 @ 004cd470)
+004cd8ef: MOV EAX,dword ptr [EBP + 0x17160]  (in FUN_004cd470 @ 004cd470)
+004ced46: MOV EAX,dword ptr [EDX + 0x17160]  (in FUN_004ce580 @ 004ce580)
+004cee22: MOV EAX,dword ptr [EDX + 0x17160]  (in FUN_004ce580 @ 004ce580)
+004d0e1d: MOV EAX,dword ptr [EBX + 0x17160]  (in FUN_004d0c80 @ 004d0c80)
+004d2022: MOV EAX,dword ptr [EDI + 0x17160]  (in FUN_004d1cf0 @ 004d1cf0)
+004d2096: MOV EAX,dword ptr [EDI + 0x17160]  (in FUN_004d1cf0 @ 004d1cf0)
+004d3770: MOV ESI,dword ptr [ESI + 0x17160]  (in FUN_004d34d0 @ 004d34d0)
+004d37e4: MOV ESI,dword ptr [ESI + 0x17160]  (in FUN_004d34d0 @ 004d34d0)
+004d416a: MOV EDI,dword ptr [EDI + 0x17160]  (in FUN_004d3ee0 @ 004d3ee0)
+004d41de: MOV EDI,dword ptr [EDI + 0x17160]  (in FUN_004d3ee0 @ 004d3ee0)
+004d520e: MOV EAX,dword ptr [EDI + 0x17160]  (in FUN_004d4c10 @ 004d4c10)
+004d5282: MOV EAX,dword ptr [EDI + 0x17160]  (in FUN_004d4c10 @ 004d4c10)
+004d86fe: MOV EAX,dword ptr [EBP + 0x17160]  (in FUN_004d6690 @ 004d6690)
+004d8781: CMP dword ptr [EBP + 0x17160],0x5  (in FUN_004d6690 @ 004d6690)
+004d87c0: CMP dword ptr [EBP + 0x17160],0x5  (in FUN_004d6690 @ 004d6690)
+004d87de: CMP dword ptr [EBP + 0x17160],0x5  (in FUN_004d6690 @ 004d6690)
+004d8857: CMP dword ptr [EBP + 0x17160],0x5  (in FUN_004d6690 @ 004d6690)
+004d8d33: MOV ECX,dword ptr [EBP + 0x17160]  (in FUN_004d6690 @ 004d6690)
+004d8de6: MOV EAX,dword ptr [EBP + 0x17160]  (in FUN_004d6690 @ 004d6690)
+004d8df4: CMP dword ptr [EBP + 0x17160],0x5  (in FUN_004d6690 @ 004d6690)
+004d8f6b: CMP dword ptr [EBP + 0x17160],0x5  (in FUN_004d6690 @ 004d6690)
+004deee6: MOV dword ptr [EBP + 0x17160],ECX  (in FUN_004dd760 @ 004dd760)
+004def6e: MOV dword ptr [EBP + 0x17160],ECX  (in FUN_004dd760 @ 004dd760)
+004defcf: MOV dword ptr [EBP + 0x17160],EDX  (in FUN_004dd760 @ 004dd760)
+004defe4: CMP dword ptr [EBP + 0x17160],0x5  (in FUN_004dd760 @ 004dd760)
+004defed: MOV dword ptr [EBP + 0x17160],0x6  (in FUN_004dd760 @ 004dd760)
+004deff7: MOV ECX,dword ptr [EBP + 0x17160]  (in FUN_004dd760 @ 004dd760)
+004df1e1: MOV dword ptr [EBP + 0x17160],0x0  (in FUN_004dd760 @ 004dd760)
+004df209: MOV dword ptr [EBP + 0x17160],ECX  (in FUN_004dd760 @ 004dd760)
+004df21a: MOV dword ptr [EBP + 0x17160],0x7  (in FUN_004dd760 @ 004dd760)
+004df261: MOV EDX,dword ptr [EBP + 0x17160]  (in FUN_004dd760 @ 004dd760)
+004df276: MOV EAX,dword ptr [EBP + 0x17160]  (in FUN_004dd760 @ 004dd760)
+('total matches:', 35)
+INFO  REPORT: Save succeeded for processed file: /Spelunky.exe (HeadlessAnalyzer)  
+INFO  REPORT: Processing project file: /Frozlunky.exe (HeadlessAnalyzer)  
+INFO  SCRIPT: C:\Users\spala\Desktop\Claude\Autotrader\shop_forcer\tools\find_shop_type_writes.py (HeadlessAnalyzer)  
+('total matches:', 0)
+INFO  REPORT: Save succeeded for processed file: /Frozlunky.exe (HeadlessAnalyzer)  
